@@ -1,0 +1,51 @@
+from graphiti_core import Graphiti
+from graphiti_core.llm_client.groq_client import GroqClient
+from graphiti_core.llm_client.config import LLMConfig
+from graphiti_core.embedder.client import EmbedderClient
+from backend.config import settings
+
+_graphiti: Graphiti | None = None
+
+EMBED_DIM = 1024
+
+
+class StubEmbedder(EmbedderClient):
+    """Stub embedder — returns zero vectors. Replace with real embedder when ready."""
+
+    async def create(self, input_data) -> list[float]:
+        return [0.0] * EMBED_DIM
+
+    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+        return [[0.0] * EMBED_DIM for _ in input_data_list]
+
+
+async def init_graphiti() -> Graphiti:
+    global _graphiti
+    llm_client = GroqClient(
+        LLMConfig(
+            api_key=settings.groq_api_key,
+            model="llama-3.3-70b-versatile",
+        )
+    )
+    _graphiti = Graphiti(
+        settings.neo4j_uri,
+        settings.neo4j_user,
+        settings.neo4j_password,
+        llm_client=llm_client,
+        embedder=StubEmbedder(),
+    )
+    await _graphiti.build_indices_and_constraints()
+    return _graphiti
+
+
+async def get_graphiti() -> Graphiti:
+    if _graphiti is None:
+        return await init_graphiti()
+    return _graphiti
+
+
+async def close_graphiti():
+    global _graphiti
+    if _graphiti is not None:
+        await _graphiti.close()
+        _graphiti = None
