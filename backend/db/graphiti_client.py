@@ -6,7 +6,10 @@ from backend.config import settings
 
 _graphiti: Graphiti | None = None
 
-EMBED_DIM = 1024
+# Must match the output dimension of the chosen embedding model.
+# nomic-embed-text = 768, text-embedding-3-small = 1536, voyage-3.5-lite = 1024.
+# Update this when replacing StubEmbedder with a real embedder.
+EMBED_DIM = 768  # default to nomic-embed-text target
 
 
 class StubEmbedder(EmbedderClient):
@@ -21,10 +24,12 @@ class StubEmbedder(EmbedderClient):
 
 async def init_graphiti() -> Graphiti:
     global _graphiti
+    if _graphiti is not None:
+        return _graphiti
     llm_client = GroqClient(
         LLMConfig(
             api_key=settings.groq_api_key,
-            model="llama-3.3-70b-versatile",
+            model=settings.llm_model.removeprefix("groq/"),
         )
     )
     _graphiti = Graphiti(

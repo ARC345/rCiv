@@ -8,6 +8,12 @@ async def db_setup():
     await init_pool()
     await init_graphiti()
     yield
-    pool = await get_pool()
-    await pool.close()
-    await close_graphiti()
+    try:
+        pool = await get_pool()
+        await pool.close()
+    except Exception:
+        pass
+    try:
+        await close_graphiti()
+    except Exception:
+        pass
