@@ -17,6 +17,7 @@ async def init_postgres():
                                      CHECK (status IN ('preliminary', 'verified', 'disputed', 'retracted')),
                 confidence_score FLOAT NOT NULL DEFAULT 0.5,
                 tags             TEXT[] NOT NULL DEFAULT '{preliminary}',
+                graphiti_synced  BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at       TIMESTAMPTZ DEFAULT NOW(),
                 updated_at       TIMESTAMPTZ DEFAULT NOW()
             )

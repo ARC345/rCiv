@@ -1,7 +1,7 @@
 import json
 import logging
 from datetime import datetime, timezone
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from graphiti_core.nodes import EpisodeType
 from backend.db.graphiti_client import get_graphiti
@@ -35,21 +35,25 @@ class PaperResponse(BaseModel):
 @router.post("", status_code=201, response_model=PaperResponse)
 async def submit_paper(paper: PaperSubmission):
     # Insert into PostgreSQL — source of truth for paper state
-    async for conn in get_conn():
-        result = await conn.execute(
-            """
-            INSERT INTO papers (title, hypothesis, methodology, findings, domain)
-            VALUES (%s, %s, %s, %s, %s)
-            RETURNING id, status, confidence_score, tags
-            """,
-            (paper.title, paper.hypothesis, paper.methodology, paper.findings, paper.domain),
-        )
-        row = await result.fetchone()
-        await conn.commit()
-        paper_id = str(row[0])
-        status = row[1]
-        confidence_score = row[2]
-        tags = list(row[3])
+    try:
+        async for conn in get_conn():
+            result = await conn.execute(
+                """
+                INSERT INTO papers (title, hypothesis, methodology, findings, domain)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, status, confidence_score, tags
+                """,
+                (paper.title, paper.hypothesis, paper.methodology, paper.findings, paper.domain),
+            )
+            row = await result.fetchone()
+            await conn.commit()
+            paper_id = str(row[0])
+            status = row[1]
+            confidence_score = row[2]
+            tags = list(row[3])
+    except Exception as e:
+        logger.error(f"Failed to insert paper into PostgreSQL: {e}")
+        raise HTTPException(status_code=500, detail="Failed to store paper")
 
     # Ingest into Graphiti for graph relationships + semantic search
     try:
@@ -69,8 +73,15 @@ async def submit_paper(paper: PaperSubmission):
             reference_time=datetime.now(timezone.utc),
             group_id="papers",
         )
-    except Exception as exc:
-        logger.warning("Graphiti ingest failed for paper %s: %s", paper_id, exc)
+        # Mark as synced to graph
+        async for conn in get_conn():
+            await conn.execute(
+                "UPDATE papers SET graphiti_synced = TRUE WHERE id = %s",
+                (paper_id,),
+            )
+            await conn.commit()
+    except Exception as e:
+        logger.warning(f"Graphiti ingest failed for paper {paper_id}: {e}. Paper stored in PostgreSQL but not in graph.")
 
     return PaperResponse(
         id=paper_id,
