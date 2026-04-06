@@ -94,3 +94,34 @@ async def submit_paper(paper: PaperSubmission):
         confidence_score=confidence_score,
         tags=tags,
     )
+
+
+@router.get("/{paper_id}", response_model=PaperResponse)
+async def get_paper(paper_id: str):
+    try:
+        async for conn in get_conn():
+            result = await conn.execute(
+                """
+                SELECT id, title, hypothesis, methodology, findings, domain,
+                       status, confidence_score, tags
+                FROM papers WHERE id = %s
+                """,
+                (paper_id,),
+            )
+            row = await result.fetchone()
+    except Exception as e:
+        logger.error(f"Failed to fetch paper {paper_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch paper")
+    if row is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    return PaperResponse(
+        id=str(row[0]),
+        title=row[1],
+        hypothesis=row[2],
+        methodology=row[3],
+        findings=row[4],
+        domain=row[5],
+        status=row[6],
+        confidence_score=row[7],
+        tags=list(row[8]),
+    )

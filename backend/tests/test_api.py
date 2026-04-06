@@ -32,3 +32,28 @@ async def test_submit_paper_stores_in_db():
     assert response.status_code == 201
     paper_id = response.json()["id"]
     assert paper_id is not None
+
+
+async def test_get_paper_returns_submitted_paper():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        submit = await client.post("/papers", json={
+            "title": "Retrieval Test Paper",
+            "hypothesis": "Papers can be retrieved by ID",
+            "methodology": "Submit then GET",
+            "findings": "Retrieval works",
+            "domain": "testing",
+        })
+        paper_id = submit.json()["id"]
+        response = await client.get(f"/papers/{paper_id}")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == paper_id
+    assert data["title"] == "Retrieval Test Paper"
+    assert data["status"] == "preliminary"
+
+
+async def test_get_paper_404_for_unknown_id():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/papers/00000000-0000-0000-0000-000000000000")
+    assert response.status_code == 404
