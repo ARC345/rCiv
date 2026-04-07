@@ -2,6 +2,7 @@ from graphiti_core import Graphiti
 from graphiti_core.llm_client.groq_client import GroqClient
 from graphiti_core.llm_client.config import LLMConfig
 from graphiti_core.embedder.client import EmbedderClient
+from graphiti_core.cross_encoder.client import CrossEncoderClient
 from backend.config import settings
 
 _graphiti: Graphiti | None = None
@@ -22,6 +23,13 @@ class StubEmbedder(EmbedderClient):
         return [[0.0] * EMBED_DIM for _ in input_data_list]
 
 
+class StubCrossEncoder(CrossEncoderClient):
+    """Stub cross-encoder — returns equal scores. Replace with real reranker when ready."""
+
+    async def rank(self, query: str, passages: list[str]) -> list[tuple[str, float]]:
+        return [(p, 1.0) for p in passages]
+
+
 async def init_graphiti() -> Graphiti:
     global _graphiti
     if _graphiti is not None:
@@ -38,6 +46,7 @@ async def init_graphiti() -> Graphiti:
         settings.neo4j_password,
         llm_client=llm_client,
         embedder=StubEmbedder(),
+        cross_encoder=StubCrossEncoder(),
     )
     await _graphiti.build_indices_and_constraints()
     return _graphiti

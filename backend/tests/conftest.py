@@ -1,12 +1,14 @@
 import pytest
 from backend.db.graphiti_client import init_graphiti, close_graphiti
 from backend.db.postgres import init_pool, get_pool
+from backend.db.init import init_postgres
 
 
 @pytest.fixture(scope="session", autouse=True)
 async def db_setup():
     await init_pool()
     await init_graphiti()
+    await init_postgres()
     yield
     try:
         pool = await get_pool()

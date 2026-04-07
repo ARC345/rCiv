@@ -3,7 +3,7 @@ from backend.db.postgres import get_pool
 
 async def init_postgres():
     pool = await get_pool()
-    async with await pool.connection() as conn:
+    async with pool.connection() as conn:
         await conn.set_autocommit(True)
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS papers (
