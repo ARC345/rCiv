@@ -4,6 +4,8 @@ from backend.db.graphiti_client import init_graphiti, close_graphiti
 from backend.db.postgres import init_pool, get_pool
 from backend.db.init import init_postgres
 from backend.api.papers import router as papers_router
+from backend.api.query import router as query_router
+from backend.api.webhooks import router as webhooks_router
 
 
 @asynccontextmanager
@@ -20,6 +22,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="RAS Research Platform", lifespan=lifespan)
 
 app.include_router(papers_router)
+app.include_router(query_router)
+app.include_router(webhooks_router)
 
 
 @app.get("/health")
