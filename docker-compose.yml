@@ -2,13 +2,13 @@
 # Do NOT use these values in any deployed environment.
 services:
   neo4j:
-    image: neo4j:5.15-community
+    image: neo4j:5.26-community
     ports:
       - "7474:7474"
       - "7687:7687"
     environment:
       NEO4J_AUTH: neo4j/password
-      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
     volumes:
       - neo4j_data:/data
 
