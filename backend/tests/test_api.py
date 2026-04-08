@@ -30,7 +30,7 @@ async def test_submit_paper_returns_201():
     assert "id" in data
     assert data["status"] == "preliminary"
     assert data["confidence_score"] == 0.5
-    assert "preliminary" in data["tags"]
+    assert "preliminary" in data["metadata"]["tags"]
 
 
 async def test_submit_paper_response_has_all_fields():
@@ -38,7 +38,7 @@ async def test_submit_paper_response_has_all_fields():
         response = await client.post("/papers", json=BASE_PAPER)
     assert response.status_code == 201
     data = response.json()
-    for field in ("id", "title", "hypothesis", "methodology", "findings", "domain", "status", "confidence_score", "tags"):
+    for field in ("id", "title", "hypothesis", "methodology", "findings", "domain", "status", "confidence_score", "metadata"):
         assert field in data, f"missing field: {field}"
 
 
@@ -103,7 +103,7 @@ async def test_get_paper_roundtrips_all_fields():
     for field in ("title", "hypothesis", "methodology", "findings", "domain"):
         assert data[field] == BASE_PAPER[field], f"field mismatch: {field}"
     assert data["confidence_score"] == 0.5
-    assert "preliminary" in data["tags"]
+    assert "preliminary" in data["metadata"]["tags"]
 
 
 async def test_get_paper_404_for_unknown_id():

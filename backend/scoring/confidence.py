@@ -51,7 +51,7 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
                     metadata,
                     '{tags}',
                     (
-                        SELECT jsonb_agg(t)
+                        SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
                         FROM jsonb_array_elements_text(metadata->'tags') AS t
                         WHERE t NOT IN ('verified', 'preliminary', 'disputed')
                     ) || to_jsonb(ARRAY[%s::text])
@@ -66,7 +66,13 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
         await conn.commit()
 
     import json
-    tags = json.loads(row[0]) if row[0] else [status]
+    raw = row[0]
+    if isinstance(raw, list):
+        tags = raw
+    elif raw:
+        tags = json.loads(raw)
+    else:
+        tags = [status]
     return status, tags
 
 
