@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     graphiti_embed_model: str = "gemini-embedding-001"
     graphiti_embed_dim: int = 3072
 
+    # Verification worker
+    verification_workers: int = 2          # max concurrent verifications
+    verification_poll_interval: int = 10   # seconds between queue polls
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 

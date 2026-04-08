@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from graphiti_core.nodes import EpisodeType
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_conn
+from backend.worker import enqueue
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ async def submit_paper(paper: PaperSubmission):
             await conn.commit()
     except Exception as e:
         logger.warning(f"Graphiti ingest failed for paper {paper_id}: {e}. Paper stored in PostgreSQL but not in graph.")
+
+    await enqueue(paper_id)
 
     return PaperResponse(
         id=paper_id,

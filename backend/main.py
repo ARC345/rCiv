@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from backend.db.graphiti_client import init_graphiti, close_graphiti
 from backend.db.postgres import init_pool, get_pool
 from backend.db.init import init_postgres
+from backend.worker import start_worker, stop_worker
 from backend.api.papers import router as papers_router
 from backend.api.query import router as query_router
 from backend.api.webhooks import router as webhooks_router
@@ -13,7 +14,9 @@ async def lifespan(app: FastAPI):
     await init_pool()
     await init_graphiti()
     await init_postgres()
+    await start_worker()
     yield
+    await stop_worker()
     pool = await get_pool()
     await pool.close()
     await close_graphiti()
