@@ -1,11 +1,13 @@
 from backend.db.postgres import get_pool
 
-_SCORE_MIN = 0.1
-_SCORE_MAX = 0.95
+SCORE_MIN = 0.0
+SCORE_MAX = 1.0
+VERIFIED_THRESHOLD = 0.95
+DISPUTED_THRESHOLD = 0.30
 
 
 async def update_confidence(paper_id: str, delta: float) -> float:
-    """Apply delta to paper's confidence_score, clamped to [0.1, 0.95]. Returns new score."""
+    """Apply delta to confidence_score, clamped to [0, 1]. Returns new score."""
     pool = await get_pool()
     async with pool.connection() as conn:
         result = await conn.execute(
@@ -16,7 +18,7 @@ async def update_confidence(paper_id: str, delta: float) -> float:
             WHERE id = %s
             RETURNING confidence_score
             """,
-            (_SCORE_MIN, _SCORE_MAX, delta, paper_id),
+            (SCORE_MIN, SCORE_MAX, delta, paper_id),
         )
         row = await result.fetchone()
         await conn.commit()
@@ -24,23 +26,113 @@ async def update_confidence(paper_id: str, delta: float) -> float:
 
 
 async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
-    """Map score to status + tags and persist. Returns (status, tags)."""
-    if score >= 0.75:
+    """
+    Derive status from score and update the status-derived tag in metadata.
+    Preserves all other tags (court-ruled, conflicting, etc.).
+    Returns (status, full tags list).
+    """
+    status_tags = ["verified", "preliminary", "disputed"]
+
+    if score >= VERIFIED_THRESHOLD:
         status = "verified"
-        tags = ["verified"]
-    elif score <= 0.35:
+    elif score <= DISPUTED_THRESHOLD:
         status = "disputed"
-        tags = ["disputed"]
     else:
         status = "preliminary"
-        tags = ["preliminary"]
 
     pool = await get_pool()
     async with pool.connection() as conn:
+        # Remove all status-derived tags, then add the current one
+        result = await conn.execute(
+            """
+            UPDATE papers
+            SET status = %s,
+                metadata = jsonb_set(
+                    metadata,
+                    '{tags}',
+                    (
+                        SELECT jsonb_agg(t)
+                        FROM jsonb_array_elements_text(metadata->'tags') AS t
+                        WHERE t NOT IN ('verified', 'preliminary', 'disputed')
+                    ) || to_jsonb(ARRAY[%s::text])
+                ),
+                updated_at = NOW()
+            WHERE id = %s
+            RETURNING metadata->'tags'
+            """,
+            (status, status, paper_id),
+        )
+        row = await result.fetchone()
+        await conn.commit()
+
+    import json
+    tags = json.loads(row[0]) if row[0] else [status]
+    return status, tags
+
+
+async def add_tag(paper_id: str, tag: str) -> None:
+    """Add a tag to a paper's metadata if not already present."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
         await conn.execute(
-            "UPDATE papers SET status = %s, tags = %s, updated_at = NOW() WHERE id = %s",
-            (status, tags, paper_id),
+            """
+            UPDATE papers
+            SET metadata = jsonb_set(
+                metadata,
+                '{tags}',
+                CASE
+                    WHEN metadata->'tags' @> to_jsonb(ARRAY[%s::text])
+                    THEN metadata->'tags'
+                    ELSE metadata->'tags' || to_jsonb(ARRAY[%s::text])
+                END
+            ),
+            updated_at = NOW()
+            WHERE id = %s
+            """,
+            (tag, tag, paper_id),
         )
         await conn.commit()
 
-    return status, tags
+
+async def remove_tag(paper_id: str, tag: str) -> None:
+    """Remove a specific tag from a paper's metadata."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute(
+            """
+            UPDATE papers
+            SET metadata = jsonb_set(
+                metadata,
+                '{tags}',
+                (
+                    SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
+                    FROM jsonb_array_elements_text(metadata->'tags') AS t
+                    WHERE t != %s
+                )
+            ),
+            updated_at = NOW()
+            WHERE id = %s
+            """,
+            (tag, paper_id),
+        )
+        await conn.commit()
+
+
+async def increment_metadata_count(paper_id: str, field: str) -> None:
+    """Increment a numeric counter in metadata (e.g. challenge_count, review_count)."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute(
+            """
+            UPDATE papers
+            SET metadata = jsonb_set(
+                metadata,
+                %s,
+                to_jsonb(COALESCE((metadata->>%s)::int, 0) + 1)
+            ),
+            updated_at = NOW()
+            WHERE id = %s
+            """,
+            ([field], field, paper_id),
+        )
+        await conn.commit()
