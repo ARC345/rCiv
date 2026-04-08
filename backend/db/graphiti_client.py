@@ -3,7 +3,6 @@ from graphiti_core import Graphiti
 from graphiti_core.llm_client.groq_client import GroqClient
 from graphiti_core.llm_client.gemini_client import GeminiClient
 from graphiti_core.llm_client.config import LLMConfig
-from graphiti_core.llm_client.client import LLMClient
 from graphiti_core.llm_client.client import Message, ModelSize
 from graphiti_core.embedder.client import EmbedderClient
 from graphiti_core.cross_encoder.client import CrossEncoderClient
@@ -15,16 +14,13 @@ logger = logging.getLogger(__name__)
 
 _graphiti: Graphiti | None = None
 
-# gemini-embedding-001 produces 3072-dimensional vectors
-EMBED_DIM = 3072
-
 
 class GeminiEmbedder(EmbedderClient):
-    """Gemini gemini-embedding-001 embedder (3072 dims)."""
+    """Gemini embedding model client."""
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, model: str):
         self._client = google_genai.Client(api_key=api_key)
-        self._model = "gemini-embedding-001"
+        self._model = model
 
     async def create(self, input_data) -> list[float]:
         text = input_data if isinstance(input_data, str) else str(input_data)
@@ -46,7 +42,8 @@ class GeminiEmbedder(EmbedderClient):
 class StubEmbedder(EmbedderClient):
     """Stub embedder — returns unit vectors. Used when no Gemini key is available."""
 
-    _unit: list[float] = [1.0 / (EMBED_DIM ** 0.5)] * EMBED_DIM
+    def __init__(self, dim: int):
+        self._unit: list[float] = [1.0 / (dim ** 0.5)] * dim
 
     async def create(self, input_data) -> list[float]:
         return self._unit
@@ -77,7 +74,10 @@ class FallbackGeminiClient(GeminiClient):
         except Exception as e:
             err = str(e)
             if "503" in err or "UNAVAILABLE" in err:
-                logger.warning(f"Primary Gemini model unavailable ({self.model}), falling back to {self._fallback.model}")
+                logger.warning(
+                    f"Primary Gemini model unavailable ({self.model}), "
+                    f"falling back to {self._fallback.model}"
+                )
                 return await self._fallback.generate_response(
                     messages, response_model, max_tokens, model_size, group_id
                 )
@@ -95,28 +95,32 @@ async def init_graphiti() -> Graphiti:
     global _graphiti
     if _graphiti is not None:
         return _graphiti
-    # Use Gemini for Graphiti if key is available — much higher token limits than Groq free tier
+
     if settings.gemini_api_key:
         llm_client = FallbackGeminiClient(
             primary_config=LLMConfig(
                 api_key=settings.gemini_api_key,
-                model="gemini-2.5-flash-lite",
+                model=settings.graphiti_llm_model,
             ),
             fallback_config=LLMConfig(
                 api_key=settings.gemini_api_key,
-                model="gemini-2.5-flash",
+                model=settings.graphiti_llm_fallback_model,
             ),
         )
-        embedder = GeminiEmbedder(api_key=settings.gemini_api_key)
+        embedder = GeminiEmbedder(
+            api_key=settings.gemini_api_key,
+            model=settings.graphiti_embed_model,
+        )
     else:
         llm_client = GroqClient(
             LLMConfig(
                 api_key=settings.groq_api_key,
                 model=settings.llm_model.removeprefix("groq/"),
-                max_tokens=8192,
+                max_tokens=settings.graphiti_groq_max_tokens,
             )
         )
-        embedder = StubEmbedder()
+        embedder = StubEmbedder(dim=settings.graphiti_embed_dim)
+
     _graphiti = Graphiti(
         settings.neo4j_uri,
         settings.neo4j_user,
