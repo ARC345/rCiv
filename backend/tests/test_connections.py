@@ -1,4 +1,3 @@
-import pytest
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_conn
 

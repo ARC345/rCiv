@@ -1,4 +1,3 @@
-import pytest
 from backend.db.init import init_postgres
 from backend.db.postgres import get_conn
 

@@ -21,7 +21,10 @@ pydantic-settings = ">=2.3"
 python-dotenv = ">=1.0"
 pytest = ">=8.2"
 pytest-asyncio = ">=0.23"
+ruff = ">=0.4"
 
 [tasks]
 dev = "uvicorn backend.main:app --reload --port 8000"
 test = "pytest backend/tests -v"
+lint = "ruff check backend"
+fmt = "ruff format backend"
