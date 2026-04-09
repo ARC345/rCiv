@@ -66,10 +66,11 @@ class FallbackGeminiClient(GeminiClient):
         max_tokens: int | None = None,
         model_size: ModelSize = ModelSize.medium,
         group_id: str | None = None,
+        prompt_name: str | None = None,
     ) -> dict:
         try:
             return await super().generate_response(
-                messages, response_model, max_tokens, model_size, group_id
+                messages, response_model, max_tokens, model_size, group_id, prompt_name
             )
         except Exception as e:
             err = str(e)
@@ -79,7 +80,7 @@ class FallbackGeminiClient(GeminiClient):
                     f"falling back to {self._fallback.model}"
                 )
                 return await self._fallback.generate_response(
-                    messages, response_model, max_tokens, model_size, group_id
+                    messages, response_model, max_tokens, model_size, group_id, prompt_name
                 )
             raise
 
