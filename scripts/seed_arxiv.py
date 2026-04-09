@@ -55,11 +55,16 @@ def map_to_paper(paper: dict) -> dict:
     }
 
 
-async def fetch_arxiv_ids(domain: str, max_results: int, date_filter: str | None) -> list[dict]:
+async def fetch_arxiv_ids(domain: str, max_results: int, date_filter: str | None, query_override: str | None = None) -> list[dict]:
     """Fetch papers from arXiv for a domain, returning raw metadata."""
-    query = f"cat:{domain}"
-    if date_filter:
-        query += f" AND submittedDate:{date_filter}"
+    if query_override:
+        query = query_override
+        if date_filter:
+            query += f" AND submittedDate:{date_filter}"
+    else:
+        query = f"cat:{domain}"
+        if date_filter:
+            query += f" AND submittedDate:{date_filter}"
 
     client = arxiv.Client()
     search = arxiv.Search(
@@ -89,7 +94,8 @@ async def enrich_with_citations(papers: list[dict]) -> list[dict]:
     ids = [f"ArXiv:{p['arxiv_id']}" for p in papers]
     enriched = {p["arxiv_id"]: p for p in papers}
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    headers = {"x-api-key": settings.semantic_scholar_api_key} if settings.semantic_scholar_api_key else {}
+    async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
         for i in range(0, len(ids), 500):
             batch = ids[i : i + 500]
             resp = await client.post(
@@ -185,13 +191,18 @@ async def seed(domain: str, recent: int, classic: int) -> None:
     await init_postgres()
     g = await init_graphiti()
 
+    AGENTIC_QUERY = (
+        "(cat:cs.AI OR cat:cs.MA OR cat:cs.LG) AND "
+        "(ti:agent OR abs:agentic OR abs:\"self-improving\" OR abs:\"multi-agent\" OR abs:\"autonomous agent\")"
+    )
+
     logger.info(f"Fetching {recent} recent papers for {domain}...")
-    recent_papers = await fetch_arxiv_ids(domain, recent, "[20250101 TO 99991231]")
+    recent_papers = await fetch_arxiv_ids(domain, recent, "[20250101 TO 99991231]", query_override=AGENTIC_QUERY)
     recent_papers = await enrich_with_citations(recent_papers)
     recent_papers = sorted(recent_papers, key=lambda p: p["citation_count"], reverse=True)[:recent]
 
     logger.info(f"Fetching {classic} classic papers for {domain}...")
-    classic_papers = await fetch_arxiv_ids(domain, classic, "[19900101 TO 20241231]")
+    classic_papers = await fetch_arxiv_ids(domain, classic, "[19900101 TO 20241231]", query_override=AGENTIC_QUERY)
     classic_papers = await enrich_with_citations(classic_papers)
     classic_papers = sorted(classic_papers, key=lambda p: p["citation_count"], reverse=True)[:classic]
 

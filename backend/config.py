@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     verification_workers: int = 2          # max concurrent verifications
     verification_poll_interval: int = 10   # seconds between queue polls
 
+    # External APIs
+    semantic_scholar_api_key: str = ""
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 
