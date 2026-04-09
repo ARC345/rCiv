@@ -58,11 +58,11 @@ rCiv is a self-sustaining verified knowledge commons. In its final form it conta
 
 ### Tasks
 
-- [ ] **T1** — Add `arxiv` to `pixi.toml` dependencies
-- [ ] **T2** — Write failing unit tests for `map_to_paper` (`scripts/tests/test_seed_arxiv.py`)
-- [ ] **T3** — Implement `scripts/seed_arxiv.py` (mapper + fetcher + Semantic Scholar enrichment + inserter)
-- [ ] **T4** — Write DB integration tests (`insert_paper`, `already_seeded`, `arxiv-seed` tag)
-- [ ] **T5** — Add `seed` task to `pixi.toml`, smoke test with `--recent 2 --classic 2`
+- [x] **T1** — Add `arxiv` to `pixi.toml` dependencies
+- [x] **T2** — Write failing unit tests for `map_to_paper` (`scripts/tests/test_seed_arxiv.py`)
+- [x] **T3** — Implement `scripts/seed_arxiv.py` (mapper + fetcher + Semantic Scholar enrichment + inserter)
+- [x] **T4** — Write DB integration tests (`insert_paper`, `already_seeded`, `arxiv-seed` tag)
+- [x] **T5** — Add `seed` task to `pixi.toml`, smoke test with `--recent 2 --classic 2`
 - [ ] **T6** — Full seed run: `pixi run seed --domain cs.AI --recent 500 --classic 500`
 
 ---
