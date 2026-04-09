@@ -27,12 +27,10 @@ async def update_confidence(paper_id: str, delta: float) -> float:
 
 async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
     """
-    Derive status from score and update the status-derived tag in metadata.
-    Preserves all other tags (court-ruled, conflicting, etc.).
-    Returns (status, full tags list).
+    Derive status from score and persist it. Metadata tags are not touched —
+    they hold only non-status epistemic labels (court-ruled, conflicting, etc.).
+    Returns (status, metadata tags list).
     """
-    status_tags = ["verified", "preliminary", "disputed"]
-
     if score >= VERIFIED_THRESHOLD:
         status = "verified"
     elif score <= DISPUTED_THRESHOLD:
@@ -42,25 +40,14 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
 
     pool = await get_pool()
     async with pool.connection() as conn:
-        # Remove all status-derived tags, then add the current one
         result = await conn.execute(
             """
             UPDATE papers
-            SET status = %s,
-                metadata = jsonb_set(
-                    metadata,
-                    '{tags}',
-                    (
-                        SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
-                        FROM jsonb_array_elements_text(metadata->'tags') AS t
-                        WHERE t NOT IN ('verified', 'preliminary', 'disputed')
-                    ) || to_jsonb(ARRAY[%s::text])
-                ),
-                updated_at = NOW()
+            SET status = %s, updated_at = NOW()
             WHERE id = %s
             RETURNING metadata->'tags'
             """,
-            (status, status, paper_id),
+            (status, paper_id),
         )
         row = await result.fetchone()
         await conn.commit()
@@ -72,7 +59,7 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
     elif raw:
         tags = json.loads(raw)
     else:
-        tags = [status]
+        tags = []
     return status, tags
 
 

@@ -276,7 +276,7 @@ async def patch_paper(paper_id: str, patch: PaperPatch):
             set_clauses = [f"{f} = %s" for f in fields]
             params = list(fields.values())
 
-            # Patch = challenge: drop score by 0.2, update status + status tag accordingly
+            # Patch = challenge: drop score, derive status, increment challenge_count
             set_clauses += [
                 "confidence_score = GREATEST(0.0, confidence_score - 0.2)",
                 """status = CASE
@@ -284,25 +284,13 @@ async def patch_paper(paper_id: str, patch: PaperPatch):
                     ELSE 'preliminary'
                 END""",
                 """metadata = jsonb_set(
-                    jsonb_set(
-                        metadata,
-                        '{tags}',
-                        (
-                            SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
-                            FROM jsonb_array_elements_text(metadata->'tags') AS t
-                            WHERE t NOT IN ('verified', 'preliminary', 'disputed')
-                        ) || CASE
-                            WHEN confidence_score - 0.2 <= %s
-                            THEN '["disputed"]'::jsonb
-                            ELSE '["preliminary"]'::jsonb
-                        END
-                    ),
+                    metadata,
                     '{challenge_count}',
                     to_jsonb(COALESCE((metadata->>'challenge_count')::int, 0) + 1)
                 )""",
                 "updated_at = NOW()",
             ]
-            params += [DISPUTED_THRESHOLD, DISPUTED_THRESHOLD]
+            params += [DISPUTED_THRESHOLD]
             params.append(paper_id)
 
             result = await conn.execute(
@@ -343,17 +331,7 @@ async def retract_paper(paper_id: str):
             result = await conn.execute(
                 """
                 UPDATE papers
-                SET status = 'retracted',
-                    metadata = jsonb_set(
-                        metadata,
-                        '{tags}',
-                        (
-                            SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
-                            FROM jsonb_array_elements_text(metadata->'tags') AS t
-                            WHERE t NOT IN ('verified', 'preliminary', 'disputed')
-                        ) || '["retracted"]'::jsonb
-                    ),
-                    updated_at = NOW()
+                SET status = 'retracted', updated_at = NOW()
                 WHERE id = %s
                 RETURNING id, title, hypothesis, methodology, findings, domain,
                           status, confidence_score, metadata

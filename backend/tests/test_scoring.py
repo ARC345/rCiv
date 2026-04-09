@@ -6,7 +6,7 @@ from backend.scoring.confidence import (
     VERIFIED_THRESHOLD, DISPUTED_THRESHOLD, SCORE_MIN, SCORE_MAX,
 )
 
-_DEFAULT_METADATA = '{"tags": ["preliminary"], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
+_DEFAULT_METADATA = '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
 
 
 async def _insert_paper(title: str = "Scoring Test") -> str:
@@ -50,40 +50,41 @@ async def test_assign_tags_verified():
     paper_id = await _insert_paper("Verified Test")
     status, tags = await assign_tags(paper_id, VERIFIED_THRESHOLD)
     assert status == "verified"
-    assert "verified" in tags
+    assert "verified" not in tags  # status lives on status column, not in metadata tags
 
 
 async def test_assign_tags_disputed():
     paper_id = await _insert_paper("Disputed Test")
     status, tags = await assign_tags(paper_id, DISPUTED_THRESHOLD)
     assert status == "disputed"
-    assert "disputed" in tags
+    assert "disputed" not in tags
 
 
 async def test_assign_tags_preliminary():
     paper_id = await _insert_paper("Preliminary Test")
     status, tags = await assign_tags(paper_id, 0.5)
     assert status == "preliminary"
-    assert "preliminary" in tags
+    assert "preliminary" not in tags
 
 
 async def test_assign_tags_boundary_verified():
     paper_id = await _insert_paper("Boundary Verified")
-    status, tags = await assign_tags(paper_id, VERIFIED_THRESHOLD)
+    status, _ = await assign_tags(paper_id, VERIFIED_THRESHOLD)
     assert status == "verified"
 
 
 async def test_assign_tags_boundary_disputed():
     paper_id = await _insert_paper("Boundary Disputed")
-    status, tags = await assign_tags(paper_id, DISPUTED_THRESHOLD)
+    status, _ = await assign_tags(paper_id, DISPUTED_THRESHOLD)
     assert status == "disputed"
 
 
 async def test_assign_tags_preserves_non_status_tags():
-    """Non-status tags (e.g. court-ruled) must survive a status reassignment."""
+    """Epistemic tags (e.g. court-ruled) must survive a status update."""
     from backend.scoring.confidence import add_tag
     paper_id = await _insert_paper("Tag Preservation Test")
     await add_tag(paper_id, "court-ruled")
     status, tags = await assign_tags(paper_id, 0.5)
-    assert "preliminary" in tags
+    assert status == "preliminary"
     assert "court-ruled" in tags
+    assert "preliminary" not in tags

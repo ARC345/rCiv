@@ -1,6 +1,6 @@
 from backend.db.postgres import get_pool
 
-_DEFAULT_METADATA = '{"tags": ["preliminary"], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
+_DEFAULT_METADATA = '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
 
 
 async def init_postgres():
@@ -18,7 +18,7 @@ async def init_postgres():
                 status           TEXT NOT NULL DEFAULT 'preliminary'
                                      CHECK (status IN ('preliminary', 'verified', 'disputed', 'retracted')),
                 confidence_score FLOAT NOT NULL DEFAULT 0.5,
-                metadata         JSONB NOT NULL DEFAULT '{"tags": ["preliminary"], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}',
+                metadata         JSONB NOT NULL DEFAULT '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}',
                 graphiti_synced  BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at       TIMESTAMPTZ DEFAULT NOW(),
                 updated_at       TIMESTAMPTZ DEFAULT NOW()
@@ -49,7 +49,7 @@ async def init_postgres():
         await conn.execute("""
             ALTER TABLE papers
                 ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL
-                DEFAULT '{"tags": ["preliminary"], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
+                DEFAULT '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
         """)
         await conn.execute("""
             ALTER TABLE papers DROP COLUMN IF EXISTS tags

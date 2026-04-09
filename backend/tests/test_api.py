@@ -30,7 +30,8 @@ async def test_submit_paper_returns_201():
     assert "id" in data
     assert data["status"] == "preliminary"
     assert data["confidence_score"] == 0.5
-    assert "preliminary" in data["metadata"]["tags"]
+    assert data["status"] == "preliminary"
+    assert "metadata" in data
 
 
 async def test_submit_paper_response_has_all_fields():
@@ -103,7 +104,7 @@ async def test_get_paper_roundtrips_all_fields():
     for field in ("title", "hypothesis", "methodology", "findings", "domain"):
         assert data[field] == BASE_PAPER[field], f"field mismatch: {field}"
     assert data["confidence_score"] == 0.5
-    assert "preliminary" in data["metadata"]["tags"]
+    assert data["status"] == "preliminary"
 
 
 async def test_get_paper_404_for_unknown_id():
