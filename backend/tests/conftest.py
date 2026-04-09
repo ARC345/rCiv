@@ -19,3 +19,11 @@ async def db_setup():
         await close_graphiti()
     except Exception:
         pass
+
+
+@pytest.fixture
+async def db_conn(db_setup):
+    """Yield a single psycopg async connection for tests that need direct DB access."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        yield conn
