@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 import arxiv
 import httpx
+from psycopg.errors import UniqueViolation
 
 from backend.config import settings
 from backend.db.graphiti_client import init_graphiti
@@ -99,7 +100,11 @@ async def enrich_with_citations(papers: list[dict]) -> list[dict]:
             if resp.status_code != 200:
                 logger.warning(f"Semantic Scholar batch {i} failed: {resp.status_code}")
                 continue
-            for item in resp.json():
+            data = resp.json()
+            if not isinstance(data, list):
+                logger.warning(f"Unexpected Semantic Scholar response format: {type(data)}")
+                continue
+            for item in data:
                 if not item:
                     continue
                 ext = item.get("externalIds") or {}
@@ -121,37 +126,38 @@ async def already_seeded(conn, arxiv_id: str) -> bool:
     return await result.fetchone() is not None
 
 
-async def insert_paper(conn, paper: dict) -> str | None:
+async def insert_paper(conn, arxiv_id: str, mapped: dict) -> str | None:
     """Insert paper into PostgreSQL. Returns paper_id or None if duplicate."""
-    mapped = map_to_paper(paper)
-
-    if await already_seeded(conn, paper["arxiv_id"]):
+    if await already_seeded(conn, arxiv_id):
         return None
 
-    result = await conn.execute(
-        """
-        INSERT INTO papers (title, hypothesis, methodology, findings, domain,
-                            confidence_score, metadata)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        RETURNING id
-        """,
-        (
-            mapped["title"],
-            mapped["hypothesis"],
-            mapped["methodology"],
-            mapped["findings"],
-            mapped["domain"],
-            mapped["confidence_score"],
-            json.dumps(mapped["metadata"]),
-        ),
-    )
-    row = await result.fetchone()
-    await conn.commit()
-    return str(row[0])
+    try:
+        result = await conn.execute(
+            """
+            INSERT INTO papers (title, hypothesis, methodology, findings, domain,
+                                confidence_score, metadata)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                mapped["title"],
+                mapped["hypothesis"],
+                mapped["methodology"],
+                mapped["findings"],
+                mapped["domain"],
+                mapped["confidence_score"],
+                json.dumps(mapped["metadata"]),
+            ),
+        )
+        row = await result.fetchone()
+        await conn.commit()
+        return str(row[0])
+    except UniqueViolation:
+        await conn.rollback()
+        return None
 
 
-async def ingest_to_graphiti(g, paper_id: str, paper: dict) -> None:
-    mapped = map_to_paper(paper)
+async def ingest_to_graphiti(g, paper_id: str, arxiv_id: str, domain: str, mapped: dict) -> None:
     try:
         await g.add_episode(
             name=mapped["title"],
@@ -160,7 +166,7 @@ async def ingest_to_graphiti(g, paper_id: str, paper: dict) -> None:
                 **{k: mapped[k] for k in ("title", "hypothesis", "methodology", "findings", "domain")},
             }),
             source=EpisodeType.json,
-            source_description=f"arXiv seed — {paper['domain']}",
+            source_description=f"arXiv seed — {domain}",
             reference_time=datetime.now(timezone.utc),
             group_id="papers",
         )
@@ -171,7 +177,7 @@ async def ingest_to_graphiti(g, paper_id: str, paper: dict) -> None:
             )
             await conn.commit()
     except Exception as e:
-        logger.warning(f"Graphiti ingest failed for {paper_id}: {e}")
+        logger.warning(f"Graphiti ingest failed for {paper_id} ({arxiv_id}): {e}")
 
 
 async def seed(domain: str, recent: int, classic: int) -> None:
@@ -194,15 +200,17 @@ async def seed(domain: str, recent: int, classic: int) -> None:
     inserted = skipped = 0
     pool = await get_pool()
     for paper in all_papers:
+        arxiv_id = paper["arxiv_id"]
+        mapped = map_to_paper(paper)
         async with pool.connection() as conn:
-            paper_id = await insert_paper(conn, paper)
+            paper_id = await insert_paper(conn, arxiv_id, mapped)
         if paper_id is None:
             skipped += 1
             continue
-        await ingest_to_graphiti(g, paper_id, paper)
+        await ingest_to_graphiti(g, paper_id, arxiv_id, paper["domain"], mapped)
         await enqueue(paper_id)
         inserted += 1
-        logger.info(f"Inserted {paper['arxiv_id']} (citations={paper['citation_count']}) → {paper_id}")
+        logger.info(f"Inserted {arxiv_id} (citations={paper['citation_count']}) → {paper_id}")
 
     logger.info(f"Done. inserted={inserted} skipped={skipped}")
 
