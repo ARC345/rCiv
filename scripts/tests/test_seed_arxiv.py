@@ -1,7 +1,6 @@
 # scripts/tests/test_seed_arxiv.py
 import pytest
 from scripts.seed_arxiv import map_to_paper
-from backend.tests.conftest import *  # noqa: F401,F403
 
 
 def test_map_basic_fields():
