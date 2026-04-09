@@ -68,17 +68,19 @@ async def fetch_arxiv_ids(domain: str, max_results: int, date_filter: str | None
         sort_order=arxiv.SortOrder.Descending,
     )
 
-    papers = []
-    for result in client.results(search):
-        arxiv_id = result.entry_id.split("/abs/")[-1]
-        papers.append({
-            "arxiv_id": arxiv_id,
-            "title": result.title,
-            "abstract": result.summary.replace("\n", " ").strip(),
-            "domain": domain,
-        })
+    def _fetch() -> list[dict]:
+        papers = []
+        for result in client.results(search):
+            arxiv_id = result.entry_id.split("/abs/")[-1]
+            papers.append({
+                "arxiv_id": arxiv_id,
+                "title": result.title,
+                "abstract": result.summary.replace("\n", " ").strip(),
+                "domain": domain,
+            })
+        return papers
 
-    return papers
+    return await asyncio.to_thread(_fetch)
 
 
 async def enrich_with_citations(papers: list[dict]) -> list[dict]:
