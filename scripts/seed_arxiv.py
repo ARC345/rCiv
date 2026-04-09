@@ -95,14 +95,26 @@ async def enrich_with_citations(papers: list[dict]) -> list[dict]:
     enriched = {p["arxiv_id"]: p for p in papers}
 
     headers = {"x-api-key": settings.semantic_scholar_api_key} if settings.semantic_scholar_api_key else {}
+    # S2 free tier: 1 req/sec with key, shared pool without
+    s2_delay = 1.1 if settings.semantic_scholar_api_key else 5.0
     async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
         for i in range(0, len(ids), 500):
+            if i > 0:
+                await asyncio.sleep(s2_delay)
             batch = ids[i : i + 500]
             resp = await client.post(
                 SEMANTIC_SCHOLAR_BATCH,
                 params={"fields": "citationCount,externalIds"},
                 json={"ids": batch},
             )
+            if resp.status_code == 429:
+                logger.warning("Semantic Scholar rate limited — waiting 60s")
+                await asyncio.sleep(60.0)
+                resp = await client.post(
+                    SEMANTIC_SCHOLAR_BATCH,
+                    params={"fields": "citationCount,externalIds"},
+                    json={"ids": batch},
+                )
             if resp.status_code != 200:
                 logger.warning(f"Semantic Scholar batch {i} failed: {resp.status_code}")
                 continue
