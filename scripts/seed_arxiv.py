@@ -19,11 +19,9 @@ import httpx
 from psycopg.errors import UniqueViolation
 
 from backend.config import settings
-from backend.db.graphiti_client import init_graphiti
 from backend.db.init import init_postgres
 from backend.db.postgres import init_pool, get_pool
 from backend.worker import enqueue
-from graphiti_core.nodes import EpisodeType
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -201,7 +199,6 @@ async def ingest_to_graphiti(g, paper_id: str, arxiv_id: str, domain: str, mappe
 async def seed(domain: str, recent: int, classic: int) -> None:
     await init_pool()
     await init_postgres()
-    g = await init_graphiti()
 
     AGENTIC_QUERY = (
         "(cat:cs.AI OR cat:cs.MA OR cat:cs.LG) AND "
@@ -230,12 +227,12 @@ async def seed(domain: str, recent: int, classic: int) -> None:
         if paper_id is None:
             skipped += 1
             continue
-        await ingest_to_graphiti(g, paper_id, arxiv_id, paper["domain"], mapped)
         await enqueue(paper_id)
         inserted += 1
         logger.info(f"Inserted {arxiv_id} (citations={paper['citation_count']}) → {paper_id}")
 
     logger.info(f"Done. inserted={inserted} skipped={skipped}")
+    logger.info("Graphiti ingest skipped — verification worker will handle it per paper.")
 
 
 if __name__ == "__main__":
