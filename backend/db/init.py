@@ -84,3 +84,30 @@ async def init_postgres():
                 created_at     TIMESTAMPTZ DEFAULT NOW()
             )
         """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS claims (
+                id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                paper_id          UUID REFERENCES papers(id) ON DELETE CASCADE,
+                text              TEXT NOT NULL,
+                claim_type        TEXT NOT NULL CHECK (claim_type IN
+                                      ('empirical', 'methodological', 'conceptual', 'boundary')),
+                confidence_score  FLOAT NOT NULL,
+                status            TEXT NOT NULL DEFAULT 'preliminary'
+                                      CHECK (status IN
+                                          ('preliminary', 'verified', 'disputed', 'retracted')),
+                graphiti_node_uuid TEXT,
+                created_at        TIMESTAMPTZ DEFAULT NOW(),
+                updated_at        TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS claims_paper_id_idx ON claims (paper_id)
+        """)
+        await conn.execute("""
+            ALTER TABLE papers
+                ADD COLUMN IF NOT EXISTS claims_extracted BOOLEAN NOT NULL DEFAULT FALSE
+        """)
+        await conn.execute("""
+            ALTER TABLE jobs
+                ADD COLUMN IF NOT EXISTS claim_id UUID REFERENCES claims(id) ON DELETE CASCADE
+        """)

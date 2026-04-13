@@ -1,5 +1,6 @@
+import pytest
 from backend.db.init import init_postgres
-from backend.db.postgres import get_conn
+from backend.db.postgres import get_conn, get_pool
 
 
 async def test_papers_table_exists():
@@ -27,3 +28,41 @@ async def test_api_keys_table_exists():
             "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename='api_keys'"
         )
         assert await result.fetchone() is not None
+
+
+@pytest.mark.asyncio
+async def test_claims_table_exists():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'claims'
+            ORDER BY column_name
+        """)
+        cols = {r[0] for r in await result.fetchall()}
+    assert {"id", "paper_id", "text", "claim_type", "confidence_score",
+            "status", "graphiti_node_uuid", "created_at", "updated_at"} <= cols
+
+
+@pytest.mark.asyncio
+async def test_papers_has_claims_extracted_column():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'papers' AND column_name = 'claims_extracted'
+        """)
+        row = await result.fetchone()
+    assert row is not None
+
+
+@pytest.mark.asyncio
+async def test_jobs_has_claim_id_column():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'jobs' AND column_name = 'claim_id'
+        """)
+        row = await result.fetchone()
+    assert row is not None
