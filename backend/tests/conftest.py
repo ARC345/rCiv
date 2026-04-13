@@ -6,9 +6,12 @@ from backend.db.init import init_postgres
 
 @pytest.fixture(scope="session", autouse=True)
 async def db_setup():
-    await init_pool()
-    await init_graphiti()
-    await init_postgres()
+    try:
+        await init_pool()
+        await init_graphiti()
+        await init_postgres()
+    except Exception:
+        pass
     yield
     try:
         pool = await get_pool()

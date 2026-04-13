@@ -1,0 +1,44 @@
+[
+  {
+    "id": "paraphrase_attention",
+    "a": "Self-attention scales quadratically with sequence length",
+    "b": "Transformer attention is O(n²) in context length",
+    "expected": "same",
+    "note": "Same claim, different phrasing — should dedup"
+  },
+  {
+    "id": "contradiction_compositionality",
+    "a": "Transformers generalize compositionally",
+    "b": "Transformers do not generalize compositionally",
+    "expected": "contradiction",
+    "note": "High embedding similarity but opposing polarity — must NOT merge"
+  },
+  {
+    "id": "related_hallucination",
+    "a": "LLMs hallucinate",
+    "b": "GPT-4 hallucinates on factual queries 15% of the time",
+    "expected": "related",
+    "note": "General claim vs specific instantiation — RELATED_TO edge"
+  },
+  {
+    "id": "unrelated_basic",
+    "a": "Attention captures long-range dependencies",
+    "b": "Batch normalization stabilizes training",
+    "expected": "unrelated",
+    "note": "Different domains — no relationship"
+  },
+  {
+    "id": "paraphrase_scaling",
+    "a": "Larger language models achieve better performance on reasoning tasks",
+    "b": "Scaling model parameters improves reasoning benchmark scores",
+    "expected": "same",
+    "note": "Same methodological claim rephrased"
+  },
+  {
+    "id": "contradiction_rlhf",
+    "a": "RLHF reliably aligns model behaviour with human preferences",
+    "b": "RLHF does not reliably align model behaviour with human preferences",
+    "expected": "contradiction",
+    "note": "Critical: embeddings will be close, polarity check must distinguish"
+  }
+]
