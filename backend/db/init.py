@@ -91,7 +91,7 @@ async def init_postgres():
                 text              TEXT NOT NULL,
                 claim_type        TEXT NOT NULL CHECK (claim_type IN
                                       ('empirical', 'methodological', 'conceptual', 'boundary')),
-                confidence_score  FLOAT NOT NULL,
+                confidence_score  FLOAT NOT NULL CHECK (confidence_score BETWEEN 0.0 AND 1.0),
                 status            TEXT NOT NULL DEFAULT 'preliminary'
                                       CHECK (status IN
                                           ('preliminary', 'verified', 'disputed', 'retracted')),
@@ -110,4 +110,7 @@ async def init_postgres():
         await conn.execute("""
             ALTER TABLE jobs
                 ADD COLUMN IF NOT EXISTS claim_id UUID REFERENCES claims(id) ON DELETE CASCADE
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS jobs_claim_id_idx ON jobs (claim_id)
         """)
