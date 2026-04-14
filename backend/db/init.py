@@ -97,7 +97,8 @@ async def init_postgres():
                                           ('preliminary', 'verified', 'disputed', 'retracted')),
                 graphiti_node_uuid TEXT,
                 created_at        TIMESTAMPTZ DEFAULT NOW(),
-                updated_at        TIMESTAMPTZ DEFAULT NOW()
+                updated_at        TIMESTAMPTZ DEFAULT NOW(),
+                UNIQUE (paper_id, text)
             )
         """)
         await conn.execute("""
