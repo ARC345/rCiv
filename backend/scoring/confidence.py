@@ -1,9 +1,88 @@
+from backend.constants import SCORE_MIN, SCORE_MAX, VERIFIED_THRESHOLD, DISPUTED_THRESHOLD
 from backend.db.postgres import get_pool
 
-SCORE_MIN = 0.0
-SCORE_MAX = 1.0
-VERIFIED_THRESHOLD = 0.95
-DISPUTED_THRESHOLD = 0.30
+
+# ---------------------------------------------------------------------------
+# Claim-native confidence stubs
+# ---------------------------------------------------------------------------
+
+def get_initial_confidence_for_paper() -> float:
+    """
+    Default confidence for a newly submitted paper, before any claims are evaluated.
+    TODO: calibrate default from real submission data — may differ by source type
+    (agent-submitted vs human-submitted vs arxiv-seed).
+    """
+    return 0.5
+
+
+def get_initial_confidence_for_claim(claim_type: str) -> float:
+    """
+    Default confidence for a newly extracted claim by type.
+    Empirical claims start lower — they require evidence, not just assertion.
+    TODO: calibrate per-type defaults using the claims eval harness
+    (backend/tests/test_claims_eval.py) once real claim data exists.
+    TODO: factor in source trust — claims from high-reputation sources
+    should start higher than anonymous submissions.
+    """
+    defaults = {
+        "empirical": 0.3,
+        "methodological": 0.4,
+        "conceptual": 0.5,
+        "boundary": 0.4,
+    }
+    return defaults.get(claim_type, 0.4)
+
+
+def compute_claim_confidence(supports_weight: float, contradicts_weight: float) -> float:
+    """
+    Compute claim confidence from aggregated edge weights.
+    Stub: simple normalised difference.
+    TODO: replace with decay + source-diversity weighted model (model C).
+    """
+    raw = (supports_weight - contradicts_weight + 1.0) / 2.0
+    return max(SCORE_MIN, min(SCORE_MAX, raw))
+
+
+def get_source_diversity_multiplier(existing_source_ids: list[str], new_source_id: str) -> float:
+    """
+    Return a weight multiplier based on how much diversity this source adds.
+    Same source contributing again gets diminishing weight.
+    Stub: returns 0.5 if source already contributed, 1.0 otherwise.
+    TODO: implement full diversity decay curve.
+    """
+    if new_source_id in existing_source_ids:
+        return 0.5
+    return 1.0
+
+
+def derive_paper_confidence(claim_scores: list[float]) -> float:
+    """
+    Derive paper confidence as mean of its claim scores.
+    Returns initial default if no claims yet.
+    TODO: weight by claim type (primary claims count more than supporting claims).
+    """
+    if not claim_scores:
+        return get_initial_confidence_for_paper()
+    return max(SCORE_MIN, min(SCORE_MAX, sum(claim_scores) / len(claim_scores)))
+
+
+async def update_claim_confidence(claim_id: str, stance: str, weight: float, source_id: str) -> float:
+    """
+    Apply an agent or human verdict to a claim.
+    Stance: 'supports' | 'contradicts' | 'qualifies'
+    Returns new claim confidence score.
+    TODO: implement once claims table exists.
+    """
+    raise NotImplementedError("claims table not yet created")
+
+
+async def derive_and_persist_paper_confidence(paper_id: str) -> float:
+    """
+    Recompute paper confidence from its current claim scores and persist it.
+    Called after any claim on this paper is updated.
+    TODO: implement once claims table exists.
+    """
+    raise NotImplementedError("claims table not yet created")
 
 
 async def update_confidence(paper_id: str, delta: float) -> float:

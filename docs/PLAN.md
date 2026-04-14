@@ -17,8 +17,9 @@ rCiv is a self-sustaining verified knowledge commons. In its final form it conta
 |-----------|--------|
 | M1 — Platform Core | ✅ Done |
 | M2 — arXiv Seed | 🔄 In progress |
+| M2.5 — Claims Platform | ✅ Done |
 | M3 — Auth | ⏸ Deferred (pre-launch) |
-| M4 — Court | 🔜 Next after seed |
+| M4 — Court | 🔜 After claims |
 | M5 — Frontend | ⏸ Deferred |
 | M6 — Civilization | 🔜 After Court |
 
@@ -64,6 +65,25 @@ rCiv is a self-sustaining verified knowledge commons. In its final form it conta
 - [x] **T4** — Write DB integration tests (`insert_paper`, `already_seeded`, `arxiv-seed` tag)
 - [x] **T5** — Add `seed` task to `pixi.toml`, smoke test with `--recent 2 --classic 2`
 - [ ] **T6** — Full seed run: `pixi run seed --domain cs.AI --recent 500 --classic 500`
+
+---
+
+## M2.5 — Claims Platform ✅
+
+**Goal:** Make claims the knowledge unit. Papers remain the entry point; claims are what gets evaluated, searched, and scored.
+
+**Design doc:** `docs/plans/2026-04-12-claims-platform-design.md`
+
+### Tasks
+
+- [x] **T1** — PostgreSQL schema: `claims` table, `papers.claims_extracted`, `jobs.claim_id`
+- [x] **T2** — Claim extraction agent (`backend/agents/claim_extractor.py`) — AIDA prompt, returns `{text, type, stance}`
+- [x] **T3** — Extraction worker job type (`extract_claims`) in `worker.py`
+- [x] **T4** — Graphiti `add_triplet` integration — proposition nodes + stance edges
+- [x] **T5** — `GET /claims`, `GET /claims/{id}`, `POST /claims` endpoints
+- [x] **T6** — Update `POST /query` to return `ranked_claims` via `rank_claim()`
+- [x] **T7** — Claims eval harness: `backend/tests/test_claims_eval.py` + `fixtures/claim_pairs.json`
+- [x] **T8** — Update `POST /papers` to enqueue `extract_claims` job on ingest
 
 ---
 

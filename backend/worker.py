@@ -28,10 +28,20 @@ async def enqueue(paper_id: str) -> None:
         await conn.commit()
 
 
-async def _claim_job() -> str | None:
+async def enqueue_extraction(paper_id: str) -> None:
+    """Insert a pending claim extraction job for paper_id."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO jobs (paper_id, job_type, status) VALUES (%s, 'extract_claims', 'pending')",
+            (paper_id,),
+        )
+        await conn.commit()
+
+
+async def _claim_job() -> tuple[str, str] | None:
     """
-    Atomically claim one pending job and mark it running.
-    Returns the paper_id, or None if the queue is empty.
+    Atomically claim one pending job. Returns (paper_id, job_type) or None.
     """
     pool = await get_pool()
     async with pool.connection() as conn:
@@ -46,22 +56,27 @@ async def _claim_job() -> str | None:
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
-            RETURNING paper_id
+            RETURNING paper_id, job_type
             """,
         )
         row = await result.fetchone()
         await conn.commit()
-    return str(row[0]) if row else None
+    return (str(row[0]), row[1]) if row else None
 
 
 async def _worker_loop(semaphore: asyncio.Semaphore) -> None:
     """Continuously poll for pending jobs and dispatch them."""
     while True:
         try:
-            paper_id = await _claim_job()
-            if paper_id:
+            claimed = await _claim_job()
+            if claimed:
+                paper_id, job_type = claimed
                 async with semaphore:
-                    await run_verification(paper_id)
+                    if job_type == "extract_claims":
+                        from backend.extraction import run_extraction
+                        await run_extraction(paper_id)
+                    else:
+                        await run_verification(paper_id)
             else:
                 await asyncio.sleep(settings.verification_poll_interval)
         except asyncio.CancelledError:

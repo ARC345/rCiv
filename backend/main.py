@@ -7,6 +7,7 @@ from backend.worker import start_worker, stop_worker
 from backend.api.papers import router as papers_router
 from backend.api.query import router as query_router
 from backend.api.webhooks import router as webhooks_router
+from backend.api.claims import router as claims_router
 
 
 @asynccontextmanager
@@ -27,6 +28,7 @@ app = FastAPI(title="RAS Research Platform", lifespan=lifespan)
 app.include_router(papers_router)
 app.include_router(query_router)
 app.include_router(webhooks_router)
+app.include_router(claims_router)
 
 
 @app.get("/health")

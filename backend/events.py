@@ -3,6 +3,8 @@ import logging
 
 import httpx
 
+from backend.constants import WEBHOOK_TIMEOUT
+
 logger = logging.getLogger(__name__)
 
 # event_type → list of {"url": str, "secret": str}
@@ -24,7 +26,7 @@ async def emit(event_type: str, payload: dict) -> None:
 
 async def _deliver(url: str, event_type: str, payload: dict) -> None:
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=WEBHOOK_TIMEOUT) as client:
             await client.post(url, json={"event": event_type, **payload})
     except Exception as exc:
         logger.warning("Webhook delivery failed to %s: %s", url, exc)
