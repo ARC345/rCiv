@@ -55,3 +55,26 @@ async def test_verification_handles_agent_failure():
         await run_verification("paper-fail")
 
     mock_fail.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_enqueue_extraction_creates_job(db_conn):
+    from backend.worker import enqueue_extraction
+
+    result = await db_conn.execute(
+        """INSERT INTO papers (title, hypothesis, methodology, findings, domain)
+           VALUES ('Test', 'H', 'M', 'F', 'cs.AI') RETURNING id""",
+    )
+    row = await result.fetchone()
+    paper_id = str(row[0])
+    await db_conn.commit()
+
+    await enqueue_extraction(paper_id)
+
+    result = await db_conn.execute(
+        "SELECT job_type FROM jobs WHERE paper_id = %s AND job_type = 'extract_claims'",
+        (paper_id,),
+    )
+    row = await result.fetchone()
+    assert row is not None
+    assert row[0] == "extract_claims"
