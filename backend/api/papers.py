@@ -7,8 +7,8 @@ from pydantic import BaseModel
 from graphiti_core.nodes import EpisodeType
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_conn, get_pool
+from backend.constants import VERIFIED_THRESHOLD, DISPUTED_THRESHOLD, PATCH_CONFIDENCE_PENALTY, PAPERS_DEFAULT_LIMIT
 from backend.worker import enqueue
-from backend.scoring.confidence import VERIFIED_THRESHOLD, DISPUTED_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +164,8 @@ async def submit_paper(paper: PaperSubmission):
         logger.warning(f"Graphiti ingest failed for {paper_id}: {e}")
 
     await enqueue(paper_id)
+    from backend.worker import enqueue_extraction
+    await enqueue_extraction(paper_id)
     return response
 
 
@@ -174,7 +176,7 @@ async def list_papers(
     tag: Optional[str] = Query(None, description="Filter by tag inside metadata"),
     min_score: Optional[float] = Query(None, ge=0.0, le=1.0),
     max_score: Optional[float] = Query(None, ge=0.0, le=1.0),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(PAPERS_DEFAULT_LIMIT, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
     # TODO: auth — viewer role minimum; rate limit unauthenticated
@@ -278,9 +280,9 @@ async def patch_paper(paper_id: str, patch: PaperPatch):
 
             # Patch = challenge: drop score, derive status, increment challenge_count
             set_clauses += [
-                "confidence_score = GREATEST(0.0, confidence_score - 0.2)",
-                """status = CASE
-                    WHEN confidence_score - 0.2 <= %s THEN 'disputed'
+                f"confidence_score = GREATEST(0.0, confidence_score - {PATCH_CONFIDENCE_PENALTY})",
+                f"""status = CASE
+                    WHEN confidence_score - {PATCH_CONFIDENCE_PENALTY} <= %s THEN 'disputed'
                     ELSE 'preliminary'
                 END""",
                 """metadata = jsonb_set(

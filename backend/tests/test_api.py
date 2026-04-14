@@ -126,3 +126,29 @@ async def test_submit_then_get_returns_same_id():
         paper_id = submit.json()["id"]
         get = await client.get(f"/papers/{paper_id}")
     assert get.json()["id"] == paper_id
+
+
+import pytest
+
+@pytest.mark.asyncio
+async def test_submit_paper_enqueues_extraction_job(db_conn):
+    from backend.db.postgres import get_pool
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/papers", json={
+            "title": "Test Extraction Enqueue",
+            "hypothesis": "X causes Y",
+            "methodology": "RCT",
+            "findings": "X significantly causes Y (p<0.01)",
+            "domain": "cs.AI",
+        })
+    assert response.status_code == 201
+    paper_id = response.json()["id"]
+
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT job_type FROM jobs WHERE paper_id = %s AND job_type = 'extract_claims'",
+            (paper_id,),
+        )
+        row = await result.fetchone()
+    assert row is not None
