@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     verification_workers: int = 2          # max concurrent verifications
     verification_poll_interval: int = 10   # seconds between queue polls
 
+    # Claim extraction
+    claim_dedup_threshold: float = 0.92   # cosine similarity above which a new claim is a duplicate
+
     # External APIs
     semantic_scholar_api_key: str = ""
 

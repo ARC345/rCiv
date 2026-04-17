@@ -206,14 +206,20 @@ async def seed(domain: str, recent: int, classic: int) -> None:
     )
 
     logger.info(f"Fetching {recent} recent papers for {domain}...")
-    recent_papers = await fetch_arxiv_ids(domain, recent, "[20250101 TO 99991231]", query_override=AGENTIC_QUERY)
-    recent_papers = await enrich_with_citations(recent_papers)
-    recent_papers = sorted(recent_papers, key=lambda p: p["citation_count"], reverse=True)[:recent]
+    if recent > 0:
+        recent_papers = await fetch_arxiv_ids(domain, recent, "[20250101 TO 99991231]", query_override=AGENTIC_QUERY)
+        recent_papers = await enrich_with_citations(recent_papers)
+        recent_papers = sorted(recent_papers, key=lambda p: p["citation_count"], reverse=True)[:recent]
+    else:
+        recent_papers = []
 
     logger.info(f"Fetching {classic} classic papers for {domain}...")
-    classic_papers = await fetch_arxiv_ids(domain, classic, "[19900101 TO 20241231]", query_override=AGENTIC_QUERY)
-    classic_papers = await enrich_with_citations(classic_papers)
-    classic_papers = sorted(classic_papers, key=lambda p: p["citation_count"], reverse=True)[:classic]
+    if classic > 0:
+        classic_papers = await fetch_arxiv_ids(domain, classic, "[19900101 TO 20241231]", query_override=AGENTIC_QUERY)
+        classic_papers = await enrich_with_citations(classic_papers)
+        classic_papers = sorted(classic_papers, key=lambda p: p["citation_count"], reverse=True)[:classic]
+    else:
+        classic_papers = []
 
     all_papers = list({p["arxiv_id"]: p for p in recent_papers + classic_papers}.values())
 

@@ -10,10 +10,11 @@ Run:
     pixi run pytest backend/tests/test_claims_eval.py -v -s  # for similarity report
 """
 import json
-import math
 from pathlib import Path
 
 import pytest
+
+from backend.scoring.ranking import cosine_similarity
 
 FIXTURES_PATH = Path(__file__).parent / "fixtures" / "claim_pairs.json"
 SAME_THRESHOLD = 0.92
@@ -23,15 +24,6 @@ RELATED_THRESHOLD = 0.75
 def load_pairs():
     with open(FIXTURES_PATH) as f:
         return json.load(f)
-
-
-def cosine_similarity(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    mag_a = math.sqrt(sum(x ** 2 for x in a))
-    mag_b = math.sqrt(sum(x ** 2 for x in b))
-    if mag_a == 0 or mag_b == 0:
-        return 0.0
-    return dot / (mag_a * mag_b)
 
 
 def test_fixture_loads():

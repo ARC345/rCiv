@@ -7,10 +7,12 @@ to Graphiti via add_triplet, and persists claims to the claims table.
 import logging
 
 from backend.agents.claim_extractor import ClaimExtractorAgent
+from backend.config import settings
 from backend.db.claims_graph import add_claim_to_graph
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
+from backend.scoring.ranking import cosine_similarity
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +55,28 @@ async def run_extraction(paper_id: str) -> None:
 
     graphiti = await get_graphiti()
 
+    # Fetch embeddings for existing claims on this paper for dedup
+    async with pool.connection() as conn:
+        existing_rows = await (await conn.execute(
+            "SELECT text FROM claims WHERE paper_id = %s", (paper_id,)
+        )).fetchall()
+    existing_texts = [r[0] for r in existing_rows]
+    existing_embeddings = []
+    for text in existing_texts:
+        emb = await graphiti.embedder.create(input_data=[text])
+        existing_embeddings.append(emb)
+
+    persisted = 0
     for claim in claims:
+        # Embedding dedup — skip if too similar to any stored or already-accepted claim
+        claim_emb = await graphiti.embedder.create(input_data=[claim["text"]])
+        if any(
+            cosine_similarity(claim_emb, ex) >= settings.claim_dedup_threshold
+            for ex in existing_embeddings
+        ):
+            logger.debug("Skipping duplicate claim (embedding dedup): %s", claim["text"][:60])
+            continue
+
         graphiti_uuid = await add_claim_to_graph(
             graphiti=graphiti,
             paper_id=paper_id,
@@ -76,8 +99,14 @@ async def run_extraction(paper_id: str) -> None:
             )
             await conn.commit()
 
+        existing_embeddings.append(claim_emb)
+        persisted += 1
+
     await _mark_extracted(pool, paper_id)
-    logger.info("Extracted %d claims from paper %s", len(claims), paper_id)
+    logger.info(
+        "Extracted %d claims from paper %s (%d skipped as duplicates)",
+        persisted, paper_id, len(claims) - persisted,
+    )
 
 
 async def _mark_extracted(pool, paper_id: str) -> None:

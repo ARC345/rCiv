@@ -28,6 +28,7 @@ class BaseAgent(ABC):
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
+                temperature=0,
             )
             return response.choices[0].message.content
         except Exception as e:
@@ -37,6 +38,9 @@ class BaseAgent(ABC):
     async def _call_llm_json(self, system_prompt: str, user_prompt: str) -> dict:
         content = await self._call_llm(system_prompt, user_prompt)
         content = content.strip()
+        # Strip reasoning model <think>...</think> blocks
+        if "<think>" in content:
+            content = content.split("</think>", 1)[-1].strip()
         # Strip markdown code fences if present
         if content.startswith("```"):
             content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
