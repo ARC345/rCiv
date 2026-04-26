@@ -10,8 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # First-time setup (run once after cloning)
-pixi install              # Install all dependencies
-pixi run install          # Copy .env.example → .env, configure git hooks
+pixi install && pixi run install   # Install deps, copy .env, configure git hooks
 
 # Development
 pixi run dev              # Start FastAPI server (uvicorn, port 8000, hot-reload)
