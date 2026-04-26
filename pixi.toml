@@ -28,6 +28,10 @@ beautifulsoup4 = ">=4.12"
 numpy = ">=1.26"
 
 [tasks]
+install = { cmd = [
+  "sh", "-c",
+  "cp -n .env.example .env 2>/dev/null && git config core.hooksPath .githooks && chmod +x .githooks/pre-commit && echo '✓ rCiv dev environment ready'"
+] }
 dev = "uvicorn backend.main:app --reload --port 8000"
 test = "pytest backend/tests -v"
 lint = "ruff check backend"

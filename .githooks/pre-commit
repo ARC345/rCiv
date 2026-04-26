@@ -1,0 +1,4 @@
+#!/bin/sh
+pixi run fmt
+git add -u
+pixi run lint

@@ -9,8 +9,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-# Development
+# First-time setup (run once after cloning)
 pixi install              # Install all dependencies
+pixi run install          # Copy .env.example → .env, configure git hooks
+
+# Development
 pixi run dev              # Start FastAPI server (uvicorn, port 8000, hot-reload)
 pixi run test             # Run pytest
 
