@@ -12,13 +12,21 @@ def agent():
 async def test_returns_list_of_claims(agent):
     mock_response = {
         "claims": [
-            {"text": "Self-attention scales quadratically with sequence length",
-             "type": "empirical", "stance": "supports"},
-            {"text": "Sparse attention reduces complexity to O(n log n)",
-             "type": "methodological", "stance": "supports"},
+            {
+                "text": "Self-attention scales quadratically with sequence length",
+                "type": "empirical",
+                "stance": "supports",
+            },
+            {
+                "text": "Sparse attention reduces complexity to O(n log n)",
+                "type": "methodological",
+                "stance": "supports",
+            },
         ]
     }
-    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)):
+    with patch.object(
+        agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)
+    ):
         result = await agent.run(
             paper_id="test-id",
             title="Efficient Transformers",
@@ -29,7 +37,9 @@ async def test_returns_list_of_claims(agent):
         )
     assert isinstance(result, list)
     assert len(result) == 2
-    assert result[0]["text"] == "Self-attention scales quadratically with sequence length"
+    assert (
+        result[0]["text"] == "Self-attention scales quadratically with sequence length"
+    )
     assert result[0]["type"] == "empirical"
     assert result[0]["stance"] == "supports"
 
@@ -42,10 +52,16 @@ async def test_filters_invalid_claim_types(agent):
             {"text": "Bad type claim", "type": "unknown_type", "stance": "supports"},
         ]
     }
-    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)):
+    with patch.object(
+        agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)
+    ):
         result = await agent.run(
-            paper_id="test-id", title="T", hypothesis="H",
-            methodology="M", findings="F", domain="cs.AI",
+            paper_id="test-id",
+            title="T",
+            hypothesis="H",
+            methodology="M",
+            findings="F",
+            domain="cs.AI",
         )
     assert len(result) == 1
     assert result[0]["text"] == "Valid claim"
@@ -59,10 +75,16 @@ async def test_filters_invalid_stances(agent):
             {"text": "Bad stance", "type": "conceptual", "stance": "maybe"},
         ]
     }
-    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)):
+    with patch.object(
+        agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)
+    ):
         result = await agent.run(
-            paper_id="test-id", title="T", hypothesis="H",
-            methodology="M", findings="F", domain="cs.AI",
+            paper_id="test-id",
+            title="T",
+            hypothesis="H",
+            methodology="M",
+            findings="F",
+            domain="cs.AI",
         )
     assert len(result) == 1
 
@@ -70,10 +92,16 @@ async def test_filters_invalid_stances(agent):
 @pytest.mark.asyncio
 async def test_handles_empty_claims(agent):
     mock_response = {"claims": []}
-    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)):
+    with patch.object(
+        agent, "_call_llm_json", new=AsyncMock(return_value=mock_response)
+    ):
         result = await agent.run(
-            paper_id="test-id", title="T", hypothesis="H",
-            methodology="M", findings="F", domain="cs.AI",
+            paper_id="test-id",
+            title="T",
+            hypothesis="H",
+            methodology="M",
+            findings="F",
+            domain="cs.AI",
         )
     assert result == []
 
@@ -82,7 +110,11 @@ async def test_handles_empty_claims(agent):
 async def test_handles_malformed_llm_response(agent):
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value={})):
         result = await agent.run(
-            paper_id="test-id", title="T", hypothesis="H",
-            methodology="M", findings="F", domain="cs.AI",
+            paper_id="test-id",
+            title="T",
+            hypothesis="H",
+            methodology="M",
+            findings="F",
+            domain="cs.AI",
         )
     assert result == []

@@ -1,13 +1,19 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from backend.db.graphiti_client import init_graphiti, close_graphiti
-from backend.db.postgres import init_pool, get_pool
-from backend.db.init import init_postgres
-from backend.worker import start_worker, stop_worker
-from backend.api.papers import router as papers_router
-from backend.api.query import router as query_router
-from backend.api.webhooks import router as webhooks_router
-from backend.api.claims import router as claims_router
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+from backend.db.graphiti_client import init_graphiti, close_graphiti  # noqa: E402
+from backend.db.postgres import init_pool, get_pool  # noqa: E402
+from backend.db.init import init_postgres  # noqa: E402
+from backend.worker import start_worker, stop_worker  # noqa: E402
+from backend.api.papers import router as papers_router  # noqa: E402
+from backend.api.query import router as query_router  # noqa: E402
+from backend.api.webhooks import router as webhooks_router  # noqa: E402
+from backend.api.claims import router as claims_router  # noqa: E402
 
 
 @asynccontextmanager

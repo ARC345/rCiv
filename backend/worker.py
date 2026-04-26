@@ -5,6 +5,7 @@ Polls the jobs table for pending verification tasks and runs them with
 bounded concurrency. Uses SELECT FOR UPDATE SKIP LOCKED so multiple
 workers (or a future multi-process setup) can coexist safely.
 """
+
 import asyncio
 import logging
 
@@ -74,7 +75,9 @@ async def _worker_loop(semaphore: asyncio.Semaphore) -> None:
                 async with semaphore:
                     if job_type == "extract_claims":
                         from backend.extraction import run_extraction
+
                         await run_extraction(paper_id)
+                        await asyncio.sleep(settings.extraction_job_delay)
                     else:
                         await run_verification(paper_id)
             else:

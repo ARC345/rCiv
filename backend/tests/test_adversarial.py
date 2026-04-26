@@ -23,7 +23,11 @@ async def test_adversarial_returns_challenges():
 
 async def test_adversarial_clamps_positive_delta():
     agent = AdversarialAgent()
-    mock = {"challenges": [], "confidence_delta": 0.9, "reasoning": "Surprisingly solid."}
+    mock = {
+        "challenges": [],
+        "confidence_delta": 0.9,
+        "reasoning": "Surprisingly solid.",
+    }
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock)):
         result = await agent.run(paper_id="abc", **PAPER)
     assert result["confidence_delta"] <= 0.05
@@ -31,7 +35,11 @@ async def test_adversarial_clamps_positive_delta():
 
 async def test_adversarial_clamps_negative_delta():
     agent = AdversarialAgent()
-    mock = {"challenges": ["Everything is wrong"], "confidence_delta": -99.0, "reasoning": "Terrible."}
+    mock = {
+        "challenges": ["Everything is wrong"],
+        "confidence_delta": -99.0,
+        "reasoning": "Terrible.",
+    }
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock)):
         result = await agent.run(paper_id="abc", **PAPER)
     assert result["confidence_delta"] >= -0.2
@@ -39,7 +47,9 @@ async def test_adversarial_clamps_negative_delta():
 
 async def test_adversarial_handles_json_error_gracefully():
     agent = AdversarialAgent()
-    with patch.object(agent, "_call_llm_json", new=AsyncMock(side_effect=AgentError("bad json"))):
+    with patch.object(
+        agent, "_call_llm_json", new=AsyncMock(side_effect=AgentError("bad json"))
+    ):
         result = await agent.run(paper_id="abc", **PAPER)
     assert "challenges" in result
     assert "confidence_delta" in result
@@ -48,7 +58,11 @@ async def test_adversarial_handles_json_error_gracefully():
 
 async def test_adversarial_wraps_non_list_challenges():
     agent = AdversarialAgent()
-    mock = {"challenges": "just one problem", "confidence_delta": -0.05, "reasoning": "ok"}
+    mock = {
+        "challenges": "just one problem",
+        "confidence_delta": -0.05,
+        "reasoning": "ok",
+    }
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock)):
         result = await agent.run(paper_id="abc", **PAPER)
     assert isinstance(result["challenges"], list)

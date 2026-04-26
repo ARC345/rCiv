@@ -8,7 +8,9 @@ async def test_register_webhook():
     _webhooks.clear()
     register_webhook("paper.submitted", "http://example.com/hook")
     assert "paper.submitted" in _webhooks
-    assert any(w["url"] == "http://example.com/hook" for w in _webhooks["paper.submitted"])
+    assert any(
+        w["url"] == "http://example.com/hook" for w in _webhooks["paper.submitted"]
+    )
 
 
 async def test_register_webhook_with_secret():

@@ -20,7 +20,7 @@ async def test_add_claim_calls_add_triplet():
     mock_result.entity_edges = []
     mock_graphiti.add_triplet = AsyncMock(return_value=mock_result)
 
-    node_uuid = await add_claim_to_graph(
+    await add_claim_to_graph(
         graphiti=mock_graphiti,
         paper_id="paper-123",
         paper_title="Test Paper",

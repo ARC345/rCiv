@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Any
+from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from backend.db.postgres import get_pool
@@ -13,6 +13,7 @@ router = APIRouter(prefix="/claims", tags=["claims"])
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
+
 
 class ClaimResponse(BaseModel):
     id: str
@@ -44,6 +45,7 @@ class ClaimListResponse(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _row_to_claim(row) -> ClaimResponse:
     return ClaimResponse(
         id=str(row[0]),
@@ -61,6 +63,7 @@ def _row_to_claim(row) -> ClaimResponse:
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+
 
 @router.get("", response_model=ClaimListResponse)
 async def list_claims(
@@ -158,8 +161,12 @@ async def submit_claim(claim: ClaimSubmission):
         )
 
     from backend.scoring.confidence import get_initial_confidence_for_claim
-    score = claim.confidence_score if claim.confidence_score is not None \
+
+    score = (
+        claim.confidence_score
+        if claim.confidence_score is not None
         else get_initial_confidence_for_claim(claim.claim_type)
+    )
 
     try:
         pool = await get_pool()

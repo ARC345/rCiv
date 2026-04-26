@@ -1,13 +1,17 @@
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Optional, Any
+from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from graphiti_core.nodes import EpisodeType
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_conn, get_pool
-from backend.constants import VERIFIED_THRESHOLD, DISPUTED_THRESHOLD, PATCH_CONFIDENCE_PENALTY, PAPERS_DEFAULT_LIMIT
+from backend.constants import (
+    DISPUTED_THRESHOLD,
+    PATCH_CONFIDENCE_PENALTY,
+    PAPERS_DEFAULT_LIMIT,
+)
 from backend.worker import enqueue
 
 logger = logging.getLogger(__name__)
@@ -21,12 +25,14 @@ router = APIRouter(prefix="/papers", tags=["papers"])
 # Schemas
 # ---------------------------------------------------------------------------
 
+
 class PaperSubmission(BaseModel):
     title: str
     hypothesis: str
     methodology: str
     findings: str
     domain: str
+    body: str
 
 
 class PaperPatch(BaseModel):
@@ -47,7 +53,8 @@ class PaperResponse(BaseModel):
     domain: str
     status: str
     confidence_score: float
-    metadata: dict[str, Any]
+    tags: list[str]
+    arxiv_id: Optional[str]
 
 
 class PaperRevisionResponse(BaseModel):
@@ -61,7 +68,7 @@ class PaperRevisionResponse(BaseModel):
     domain: str
     confidence_score: float
     status: str
-    metadata: dict[str, Any]
+    tags: list[str]
     patch_note: Optional[str]
     revised_at: str
 
@@ -77,6 +84,7 @@ class PaperListResponse(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _row_to_paper(row) -> PaperResponse:
     return PaperResponse(
         id=str(row[0]),
@@ -87,17 +95,20 @@ def _row_to_paper(row) -> PaperResponse:
         domain=row[5],
         status=row[6],
         confidence_score=row[7],
-        metadata=row[8] if isinstance(row[8], dict) else json.loads(row[8]),
+        tags=list(row[8]) if row[8] else [],
+        arxiv_id=row[9],
     )
 
 
-async def _snapshot_revision(conn, paper_id: str, patch_note: Optional[str] = None) -> None:
+async def _snapshot_revision(
+    conn, paper_id: str, patch_note: Optional[str] = None
+) -> None:
     """Save current paper state as a new revision before applying changes."""
     await conn.execute(
         """
         INSERT INTO paper_revisions
             (paper_id, revision_number, title, hypothesis, methodology,
-             findings, domain, confidence_score, status, metadata, patch_note)
+             findings, domain, confidence_score, status, tags, patch_note)
         SELECT
             id,
             COALESCE(
@@ -105,7 +116,7 @@ async def _snapshot_revision(conn, paper_id: str, patch_note: Optional[str] = No
                 0
             ) + 1,
             title, hypothesis, methodology, findings, domain,
-            confidence_score, status, metadata, %s
+            confidence_score, status, tags, %s
         FROM papers WHERE id = %s
         """,
         (patch_note, paper_id),
@@ -116,6 +127,7 @@ async def _snapshot_revision(conn, paper_id: str, patch_note: Optional[str] = No
 # Endpoints
 # ---------------------------------------------------------------------------
 
+
 @router.post("", status_code=201, response_model=PaperResponse)
 async def submit_paper(paper: PaperSubmission):
     # TODO: auth — contributor role required
@@ -123,12 +135,19 @@ async def submit_paper(paper: PaperSubmission):
         async for conn in get_conn():
             result = await conn.execute(
                 """
-                INSERT INTO papers (title, hypothesis, methodology, findings, domain)
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO papers (title, hypothesis, methodology, findings, domain, body)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id, title, hypothesis, methodology, findings, domain,
-                          status, confidence_score, metadata
+                          status, confidence_score, tags, arxiv_id
                 """,
-                (paper.title, paper.hypothesis, paper.methodology, paper.findings, paper.domain),
+                (
+                    paper.title,
+                    paper.hypothesis,
+                    paper.methodology,
+                    paper.findings,
+                    paper.domain,
+                    paper.body,
+                ),
             )
             row = await result.fetchone()
             await conn.commit()
@@ -142,14 +161,16 @@ async def submit_paper(paper: PaperSubmission):
         g = await get_graphiti()
         await g.add_episode(
             name=paper.title,
-            episode_body=json.dumps({
-                "paper_id": paper_id,
-                "title": paper.title,
-                "hypothesis": paper.hypothesis,
-                "methodology": paper.methodology,
-                "findings": paper.findings,
-                "domain": paper.domain,
-            }),
+            episode_body=json.dumps(
+                {
+                    "paper_id": paper_id,
+                    "title": paper.title,
+                    "hypothesis": paper.hypothesis,
+                    "methodology": paper.methodology,
+                    "findings": paper.findings,
+                    "domain": paper.domain,
+                }
+            ),
             source=EpisodeType.json,
             source_description=f"Research paper submission — {paper.domain}",
             reference_time=datetime.now(timezone.utc),
@@ -165,6 +186,7 @@ async def submit_paper(paper: PaperSubmission):
 
     await enqueue(paper_id)
     from backend.worker import enqueue_extraction
+
     await enqueue_extraction(paper_id)
     return response
 
@@ -190,7 +212,7 @@ async def list_papers(
         filters.append("status = %s")
         params.append(status)
     if tag:
-        filters.append("metadata->'tags' @> to_jsonb(ARRAY[%s::text])")
+        filters.append("%s = ANY(tags)")
         params.append(tag)
     if min_score is not None:
         filters.append("confidence_score >= %s")
@@ -212,7 +234,7 @@ async def list_papers(
             rows_result = await conn.execute(
                 f"""
                 SELECT id, title, hypothesis, methodology, findings, domain,
-                       status, confidence_score, metadata
+                       status, confidence_score, tags, arxiv_id
                 FROM papers {where}
                 ORDER BY created_at DESC
                 LIMIT %s OFFSET %s
@@ -241,7 +263,7 @@ async def get_paper(paper_id: str):
             result = await conn.execute(
                 """
                 SELECT id, title, hypothesis, methodology, findings, domain,
-                       status, confidence_score, metadata
+                       status, confidence_score, tags, arxiv_id
                 FROM papers WHERE id = %s
                 """,
                 (paper_id,),
@@ -259,9 +281,15 @@ async def get_paper(paper_id: str):
 @router.patch("/{paper_id}", response_model=PaperResponse)
 async def patch_paper(paper_id: str, patch: PaperPatch):
     # TODO: auth — contributor (own paper) or admin/owner (any paper)
-    fields = {k: v for k, v in patch.model_dump(exclude={"patch_note"}).items() if v is not None}
+    fields = {
+        k: v
+        for k, v in patch.model_dump(exclude={"patch_note"}).items()
+        if v is not None
+    }
     if not fields:
-        raise HTTPException(status_code=422, detail="At least one field must be provided")
+        raise HTTPException(
+            status_code=422, detail="At least one field must be provided"
+        )
 
     try:
         pool = await get_pool()
@@ -278,18 +306,13 @@ async def patch_paper(paper_id: str, patch: PaperPatch):
             set_clauses = [f"{f} = %s" for f in fields]
             params = list(fields.values())
 
-            # Patch = challenge: drop score, derive status, increment challenge_count
+            # Patch = challenge: drop score, re-derive status
             set_clauses += [
                 f"confidence_score = GREATEST(0.0, confidence_score - {PATCH_CONFIDENCE_PENALTY})",
                 f"""status = CASE
                     WHEN confidence_score - {PATCH_CONFIDENCE_PENALTY} <= %s THEN 'disputed'
                     ELSE 'preliminary'
                 END""",
-                """metadata = jsonb_set(
-                    metadata,
-                    '{challenge_count}',
-                    to_jsonb(COALESCE((metadata->>'challenge_count')::int, 0) + 1)
-                )""",
                 "updated_at = NOW()",
             ]
             params += [DISPUTED_THRESHOLD]
@@ -297,10 +320,10 @@ async def patch_paper(paper_id: str, patch: PaperPatch):
 
             result = await conn.execute(
                 f"""
-                UPDATE papers SET {', '.join(set_clauses)}
+                UPDATE papers SET {", ".join(set_clauses)}
                 WHERE id = %s
                 RETURNING id, title, hypothesis, methodology, findings, domain,
-                          status, confidence_score, metadata
+                          status, confidence_score, tags, arxiv_id
                 """,
                 params,
             )
@@ -336,7 +359,7 @@ async def retract_paper(paper_id: str):
                 SET status = 'retracted', updated_at = NOW()
                 WHERE id = %s
                 RETURNING id, title, hypothesis, methodology, findings, domain,
-                          status, confidence_score, metadata
+                          status, confidence_score, tags, arxiv_id
                 """,
                 (paper_id,),
             )
@@ -366,7 +389,7 @@ async def get_paper_revisions(paper_id: str):
             result = await conn.execute(
                 """
                 SELECT id, paper_id, revision_number, title, hypothesis, methodology,
-                       findings, domain, confidence_score, status, metadata,
+                       findings, domain, confidence_score, status, tags,
                        patch_note, revised_at
                 FROM paper_revisions
                 WHERE paper_id = %s
@@ -393,7 +416,7 @@ async def get_paper_revisions(paper_id: str):
             domain=r[7],
             confidence_score=r[8],
             status=r[9],
-            metadata=r[10] if isinstance(r[10], dict) else json.loads(r[10]),
+            tags=list(r[10]) if r[10] else [],
             patch_note=r[11],
             revised_at=r[12].isoformat(),
         )

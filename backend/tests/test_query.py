@@ -14,7 +14,6 @@ def _mock_edge(fact: str, name: str = "relation") -> MagicMock:
 
 def _mock_pool_no_claims():
     """Mock pool that returns no claims rows."""
-    import datetime
     conn = AsyncMock()
     result = AsyncMock()
     result.fetchall = AsyncMock(return_value=[])
@@ -30,6 +29,7 @@ def _mock_pool_no_claims():
 def _mock_pool_with_claims():
     """Mock pool that returns one claim row."""
     import datetime
+
     row = (
         "00000000-0000-0000-0000-000000000002",
         "00000000-0000-0000-0000-000000000001",
@@ -54,17 +54,25 @@ def _mock_pool_with_claims():
 async def test_query_returns_200():
     mock_results = [_mock_edge("Transformers outperform RNNs on long sequences.")]
     mock_llm = MagicMock()
-    mock_llm.choices = [MagicMock(message=MagicMock(content="Transformers outperform RNNs."))]
+    mock_llm.choices = [
+        MagicMock(message=MagicMock(content="Transformers outperform RNNs."))
+    ]
 
-    with patch("backend.api.query.get_graphiti") as mock_g, \
-         patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)), \
-         patch("backend.api.query.get_pool", return_value=_mock_pool_no_claims()):
+    with (
+        patch("backend.api.query.get_graphiti") as mock_g,
+        patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)),
+        patch("backend.api.query.get_pool", return_value=_mock_pool_no_claims()),
+    ):
         mock_graphiti = AsyncMock()
         mock_graphiti.search = AsyncMock(return_value=mock_results)
         mock_g.return_value = mock_graphiti
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.post("/query", json={"query": "How do transformers compare to RNNs?"})
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/query", json={"query": "How do transformers compare to RNNs?"}
+            )
 
     assert response.status_code == 200
     data = response.json()
@@ -76,16 +84,22 @@ async def test_query_returns_200():
 async def test_query_response_includes_ranked_claims_field():
     mock_results = [_mock_edge("Transformers outperform RNNs on long sequences.")]
     mock_llm = MagicMock()
-    mock_llm.choices = [MagicMock(message=MagicMock(content="Transformers are better."))]
+    mock_llm.choices = [
+        MagicMock(message=MagicMock(content="Transformers are better."))
+    ]
 
-    with patch("backend.api.query.get_graphiti") as mock_g, \
-         patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)), \
-         patch("backend.api.query.get_pool", return_value=_mock_pool_no_claims()):
+    with (
+        patch("backend.api.query.get_graphiti") as mock_g,
+        patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)),
+        patch("backend.api.query.get_pool", return_value=_mock_pool_no_claims()),
+    ):
         mock_graphiti = AsyncMock()
         mock_graphiti.search = AsyncMock(return_value=mock_results)
         mock_g.return_value = mock_graphiti
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
             response = await client.post("/query", json={"query": "transformers"})
 
     assert "ranked_claims" in response.json()
@@ -97,14 +111,18 @@ async def test_query_ranked_claims_have_rank_score():
     mock_llm = MagicMock()
     mock_llm.choices = [MagicMock(message=MagicMock(content="Yes."))]
 
-    with patch("backend.api.query.get_graphiti") as mock_g, \
-         patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)), \
-         patch("backend.api.query.get_pool", return_value=_mock_pool_with_claims()):
+    with (
+        patch("backend.api.query.get_graphiti") as mock_g,
+        patch("backend.api.query.acompletion", new=AsyncMock(return_value=mock_llm)),
+        patch("backend.api.query.get_pool", return_value=_mock_pool_with_claims()),
+    ):
         mock_graphiti = AsyncMock()
         mock_graphiti.search = AsyncMock(return_value=mock_results)
         mock_g.return_value = mock_graphiti
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
             response = await client.post("/query", json={"query": "transformers"})
 
     claims = response.json()["ranked_claims"]
@@ -119,8 +137,12 @@ async def test_query_empty_results_returns_no_research_found():
         mock_graphiti.search = AsyncMock(return_value=[])
         mock_g.return_value = mock_graphiti
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.post("/query", json={"query": "Something with no results"})
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/query", json={"query": "Something with no results"}
+            )
 
     assert response.status_code == 200
     data = response.json()
@@ -129,7 +151,9 @@ async def test_query_empty_results_returns_no_research_found():
 
 
 async def test_query_missing_query_field_returns_422():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/query", json={})
     assert response.status_code == 422
 
@@ -138,7 +162,9 @@ async def test_query_graphiti_failure_returns_503():
     with patch("backend.api.query.get_graphiti") as mock_g:
         mock_g.side_effect = Exception("Neo4j down")
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
             response = await client.post("/query", json={"query": "anything"})
 
     assert response.status_code == 503

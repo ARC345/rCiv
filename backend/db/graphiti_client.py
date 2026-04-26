@@ -43,7 +43,7 @@ class StubEmbedder(EmbedderClient):
     """Stub embedder — returns unit vectors. Used when no Gemini key is available."""
 
     def __init__(self, dim: int):
-        self._unit: list[float] = [1.0 / (dim ** 0.5)] * dim
+        self._unit: list[float] = [1.0 / (dim**0.5)] * dim
 
     async def create(self, input_data) -> list[float]:
         return self._unit
@@ -80,7 +80,12 @@ class FallbackGeminiClient(GeminiClient):
                     f"falling back to {self._fallback.model}"
                 )
                 return await self._fallback.generate_response(
-                    messages, response_model, max_tokens, model_size, group_id, prompt_name
+                    messages,
+                    response_model,
+                    max_tokens,
+                    model_size,
+                    group_id,
+                    prompt_name,
                 )
             raise
 

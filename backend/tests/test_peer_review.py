@@ -7,7 +7,11 @@ PAPER = dict(title="T", hypothesis="H", methodology="M", findings="F", domain="d
 
 async def test_peer_review_accept():
     agent = PeerReviewAgent()
-    mock = {"verdict": "accept", "confidence_delta": 0.2, "reasoning": "Solid methodology."}
+    mock = {
+        "verdict": "accept",
+        "confidence_delta": 0.2,
+        "reasoning": "Solid methodology.",
+    }
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock)):
         result = await agent.run(paper_id="abc", **PAPER)
     assert result["verdict"] == "accept"
@@ -17,7 +21,11 @@ async def test_peer_review_accept():
 
 async def test_peer_review_reject():
     agent = PeerReviewAgent()
-    mock = {"verdict": "reject", "confidence_delta": -0.2, "reasoning": "Weak evidence."}
+    mock = {
+        "verdict": "reject",
+        "confidence_delta": -0.2,
+        "reasoning": "Weak evidence.",
+    }
     with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value=mock)):
         result = await agent.run(paper_id="abc", **PAPER)
     assert result["verdict"] == "reject"

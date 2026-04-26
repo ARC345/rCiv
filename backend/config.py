@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
 
     # Agent LLM (via LiteLLM — used by BaseAgent and RAG query synthesis)
-    llm_model: str = "groq/llama-3.3-70b-versatile"
+    llm_model: str = "gemini/gemini-2.5-flash"
 
     # Graphiti LLM (entity extraction — needs high token limits)
     graphiti_llm_model: str = "gemini-2.5-flash-lite"
@@ -26,11 +26,16 @@ class Settings(BaseSettings):
     graphiti_embed_dim: int = 3072
 
     # Verification worker
-    verification_workers: int = 2          # max concurrent verifications
-    verification_poll_interval: int = 10   # seconds between queue polls
+    verification_workers: int = 2  # max concurrent verifications
+    verification_poll_interval: int = 10  # seconds between queue polls
 
     # Claim extraction
-    claim_dedup_threshold: float = 0.92   # cosine similarity above which a new claim is a duplicate
+    claim_dedup_threshold: float = (
+        0.92  # cosine similarity above which a new claim is a duplicate
+    )
+    extraction_job_delay: float = (
+        7.0  # seconds between extraction jobs — stay under Gemini free tier 10 RPM
+    )
 
     # External APIs
     semantic_scholar_api_key: str = ""

@@ -53,7 +53,9 @@ class PeerReviewAgent(BaseAgent):
 
         verdict = result.get("verdict", "revise")
         if verdict not in _VERDICT_DEFAULTS:
-            logger.warning("Unexpected verdict %r from LLM; defaulting to 'revise'", verdict)
+            logger.warning(
+                "Unexpected verdict %r from LLM; defaulting to 'revise'", verdict
+            )
             verdict = "revise"
 
         raw_delta = result.get("confidence_delta")

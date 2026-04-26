@@ -15,6 +15,11 @@ Each claim must satisfy ALL four AIDA constraints:
 - Declarative: a factual statement, not a question or instruction.
 - Absolute: no hedging language. Never use: might, could, suggests, appears, seems, may.
 
+Claim text must always be a neutral positive proposition — never negative or stance-dependent.
+Wrong: "RNNs are inferior to transformers on translation tasks"
+Right: "Transformers outperform RNNs on translation tasks"
+The stance (how the paper relates to the proposition) is separate metadata, not part of the text.
+
 For each claim also identify:
 - type: the epistemic category
   - empirical: specific, measurable, timestamped ("Model X achieves Y% on benchmark Z")
@@ -26,8 +31,10 @@ For each claim also identify:
   - contradicts: the paper provides evidence against this claim
   - qualifies: the paper limits or refines this claim
 
-Extract only primary claims — the main assertions the paper makes or challenges.
-Do not extract background facts or well-known definitions.
+Extract every verifiable claim the paper makes or challenges — primary findings,
+ablation results, comparisons, architectural choices with stated justifications,
+and boundary conditions. Do not extract background facts, well-known definitions,
+or claims the paper merely cites from other work without evaluating.
 
 Respond with valid JSON only — no markdown, no prose outside JSON:
 {
@@ -42,19 +49,14 @@ Respond with valid JSON only — no markdown, no prose outside JSON:
 class ClaimExtractorAgent(BaseAgent):
     async def run(self, paper_id: str, **kwargs) -> list[dict]:
         title = kwargs.get("title", "")
-        hypothesis = kwargs.get("hypothesis", "")
-        methodology = kwargs.get("methodology", "")
-        findings = kwargs.get("findings", "")
         domain = kwargs.get("domain", "")
+        body = kwargs.get("body", "")
 
         user_prompt = (
-            f"Paper ID: {paper_id}\n"
             f"Domain: {domain}\n"
-            f"Title: {title}\n"
-            f"Hypothesis: {hypothesis}\n"
-            f"Methodology: {methodology}\n"
-            f"Findings: {findings}\n\n"
-            "Extract all primary claims as a JSON object with a 'claims' array."
+            f"Title: {title}\n\n"
+            f"{body}\n\n"
+            "Extract all verifiable claims as a JSON object with a 'claims' array."
         )
 
         result = await self._call_llm_json(_SYSTEM_PROMPT, user_prompt)
@@ -70,10 +72,14 @@ class ClaimExtractorAgent(BaseAgent):
             if not text:
                 continue
             if claim_type not in _VALID_TYPES:
-                logger.warning("Skipping claim with invalid type %r: %s", claim_type, text[:60])
+                logger.warning(
+                    "Skipping claim with invalid type %r: %s", claim_type, text[:60]
+                )
                 continue
             if stance not in _VALID_STANCES:
-                logger.warning("Skipping claim with invalid stance %r: %s", stance, text[:60])
+                logger.warning(
+                    "Skipping claim with invalid stance %r: %s", stance, text[:60]
+                )
                 continue
             claims.append({"text": text, "type": claim_type, "stance": stance})
 

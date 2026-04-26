@@ -1,10 +1,16 @@
-from backend.constants import SCORE_MIN, SCORE_MAX, VERIFIED_THRESHOLD, DISPUTED_THRESHOLD
+from backend.constants import (
+    SCORE_MIN,
+    SCORE_MAX,
+    VERIFIED_THRESHOLD,
+    DISPUTED_THRESHOLD,
+)
 from backend.db.postgres import get_pool
 
 
 # ---------------------------------------------------------------------------
 # Claim-native confidence stubs
 # ---------------------------------------------------------------------------
+
 
 def get_initial_confidence_for_paper() -> float:
     """
@@ -33,7 +39,9 @@ def get_initial_confidence_for_claim(claim_type: str) -> float:
     return defaults.get(claim_type, 0.4)
 
 
-def compute_claim_confidence(supports_weight: float, contradicts_weight: float) -> float:
+def compute_claim_confidence(
+    supports_weight: float, contradicts_weight: float
+) -> float:
     """
     Compute claim confidence from aggregated edge weights.
     Stub: simple normalised difference.
@@ -43,7 +51,9 @@ def compute_claim_confidence(supports_weight: float, contradicts_weight: float) 
     return max(SCORE_MIN, min(SCORE_MAX, raw))
 
 
-def get_source_diversity_multiplier(existing_source_ids: list[str], new_source_id: str) -> float:
+def get_source_diversity_multiplier(
+    existing_source_ids: list[str], new_source_id: str
+) -> float:
     """
     Return a weight multiplier based on how much diversity this source adds.
     Same source contributing again gets diminishing weight.
@@ -66,7 +76,9 @@ def derive_paper_confidence(claim_scores: list[float]) -> float:
     return max(SCORE_MIN, min(SCORE_MAX, sum(claim_scores) / len(claim_scores)))
 
 
-async def update_claim_confidence(claim_id: str, stance: str, weight: float, source_id: str) -> float:
+async def update_claim_confidence(
+    claim_id: str, stance: str, weight: float, source_id: str
+) -> float:
     """
     Apply an agent or human verdict to a claim.
     Stance: 'supports' | 'contradicts' | 'qualifies'
@@ -124,41 +136,25 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
             UPDATE papers
             SET status = %s, updated_at = NOW()
             WHERE id = %s
-            RETURNING metadata->'tags'
+            RETURNING tags
             """,
             (status, paper_id),
         )
         row = await result.fetchone()
         await conn.commit()
 
-    import json
-    raw = row[0]
-    if isinstance(raw, list):
-        tags = raw
-    elif raw:
-        tags = json.loads(raw)
-    else:
-        tags = []
-    return status, tags
+    return status, list(row[0]) if row[0] else []
 
 
 async def add_tag(paper_id: str, tag: str) -> None:
-    """Add a tag to a paper's metadata if not already present."""
+    """Add a tag to a paper if not already present."""
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(
             """
             UPDATE papers
-            SET metadata = jsonb_set(
-                metadata,
-                '{tags}',
-                CASE
-                    WHEN metadata->'tags' @> to_jsonb(ARRAY[%s::text])
-                    THEN metadata->'tags'
-                    ELSE metadata->'tags' || to_jsonb(ARRAY[%s::text])
-                END
-            ),
-            updated_at = NOW()
+            SET tags = CASE WHEN %s = ANY(tags) THEN tags ELSE array_append(tags, %s) END,
+                updated_at = NOW()
             WHERE id = %s
             """,
             (tag, tag, paper_id),
@@ -167,44 +163,11 @@ async def add_tag(paper_id: str, tag: str) -> None:
 
 
 async def remove_tag(paper_id: str, tag: str) -> None:
-    """Remove a specific tag from a paper's metadata."""
+    """Remove a tag from a paper."""
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(
-            """
-            UPDATE papers
-            SET metadata = jsonb_set(
-                metadata,
-                '{tags}',
-                (
-                    SELECT COALESCE(jsonb_agg(t), '[]'::jsonb)
-                    FROM jsonb_array_elements_text(metadata->'tags') AS t
-                    WHERE t != %s
-                )
-            ),
-            updated_at = NOW()
-            WHERE id = %s
-            """,
+            "UPDATE papers SET tags = array_remove(tags, %s), updated_at = NOW() WHERE id = %s",
             (tag, paper_id),
-        )
-        await conn.commit()
-
-
-async def increment_metadata_count(paper_id: str, field: str) -> None:
-    """Increment a numeric counter in metadata (e.g. challenge_count, review_count)."""
-    pool = await get_pool()
-    async with pool.connection() as conn:
-        await conn.execute(
-            """
-            UPDATE papers
-            SET metadata = jsonb_set(
-                metadata,
-                %s,
-                to_jsonb(COALESCE((metadata->>%s)::int, 0) + 1)
-            ),
-            updated_at = NOW()
-            WHERE id = %s
-            """,
-            ([field], field, paper_id),
         )
         await conn.commit()

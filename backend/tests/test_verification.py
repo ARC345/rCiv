@@ -7,19 +7,40 @@ from backend.verification import run_verification
 async def test_verification_runs_and_completes():
     """Verify the full orchestration flow with mocked agents and scoring."""
     peer_mock = {"verdict": "accept", "confidence_delta": 0.15, "reasoning": "Good."}
-    adv_mock = {"challenges": ["Minor gap"], "confidence_delta": -0.05, "reasoning": "Ok."}
+    adv_mock = {
+        "challenges": ["Minor gap"],
+        "confidence_delta": -0.05,
+        "reasoning": "Ok.",
+    }
 
-    with patch("backend.verification.PeerReviewAgent") as MockPeer, \
-         patch("backend.verification.AdversarialAgent") as MockAdv, \
-         patch("backend.verification.update_confidence", new=AsyncMock(return_value=0.6)) as mock_conf, \
-         patch("backend.verification.assign_tags", new=AsyncMock(return_value=("preliminary", ["preliminary"]))) as mock_tags, \
-         patch("backend.verification._fetch_paper", new=AsyncMock(return_value={
-             "title": "T", "hypothesis": "H", "methodology": "M", "findings": "F", "domain": "d"
-         })), \
-         patch("backend.verification._create_job", new=AsyncMock(return_value="job-123")), \
-         patch("backend.verification._complete_job", new=AsyncMock()) as mock_complete, \
-         patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail:
-
+    with (
+        patch("backend.verification.PeerReviewAgent") as MockPeer,
+        patch("backend.verification.AdversarialAgent") as MockAdv,
+        patch(
+            "backend.verification.update_confidence", new=AsyncMock(return_value=0.6)
+        ) as mock_conf,
+        patch(
+            "backend.verification.assign_tags",
+            new=AsyncMock(return_value=("preliminary", ["preliminary"])),
+        ) as mock_tags,
+        patch(
+            "backend.verification._fetch_paper",
+            new=AsyncMock(
+                return_value={
+                    "title": "T",
+                    "hypothesis": "H",
+                    "methodology": "M",
+                    "findings": "F",
+                    "domain": "d",
+                }
+            ),
+        ),
+        patch(
+            "backend.verification._create_job", new=AsyncMock(return_value="job-123")
+        ),
+        patch("backend.verification._complete_job", new=AsyncMock()) as mock_complete,
+        patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail,
+    ):
         MockPeer.return_value.run = AsyncMock(return_value=peer_mock)
         MockAdv.return_value.run = AsyncMock(return_value=adv_mock)
 
@@ -32,25 +53,43 @@ async def test_verification_runs_and_completes():
 
 
 async def test_verification_handles_missing_paper():
-    with patch("backend.verification._fetch_paper", new=AsyncMock(return_value=None)), \
-         patch("backend.verification._create_job", new=AsyncMock(return_value="job-456")), \
-         patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail:
+    with (
+        patch("backend.verification._fetch_paper", new=AsyncMock(return_value=None)),
+        patch(
+            "backend.verification._create_job", new=AsyncMock(return_value="job-456")
+        ),
+        patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail,
+    ):
         await run_verification("nonexistent-paper")
 
     mock_fail.assert_called_once()
 
 
 async def test_verification_handles_agent_failure():
-    with patch("backend.verification.PeerReviewAgent") as MockPeer, \
-         patch("backend.verification.AdversarialAgent") as MockAdv, \
-         patch("backend.verification._fetch_paper", new=AsyncMock(return_value={
-             "title": "T", "hypothesis": "H", "methodology": "M", "findings": "F", "domain": "d"
-         })), \
-         patch("backend.verification._create_job", new=AsyncMock(return_value="job-789")), \
-         patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail:
-
+    with (
+        patch("backend.verification.PeerReviewAgent") as MockPeer,
+        patch("backend.verification.AdversarialAgent") as MockAdv,
+        patch(
+            "backend.verification._fetch_paper",
+            new=AsyncMock(
+                return_value={
+                    "title": "T",
+                    "hypothesis": "H",
+                    "methodology": "M",
+                    "findings": "F",
+                    "domain": "d",
+                }
+            ),
+        ),
+        patch(
+            "backend.verification._create_job", new=AsyncMock(return_value="job-789")
+        ),
+        patch("backend.verification._fail_job", new=AsyncMock()) as mock_fail,
+    ):
         MockPeer.return_value.run = AsyncMock(side_effect=Exception("LLM timeout"))
-        MockAdv.return_value.run = AsyncMock(return_value={"challenges": [], "confidence_delta": -0.05, "reasoning": ""})
+        MockAdv.return_value.run = AsyncMock(
+            return_value={"challenges": [], "confidence_delta": -0.05, "reasoning": ""}
+        )
 
         await run_verification("paper-fail")
 

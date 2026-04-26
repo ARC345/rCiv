@@ -4,6 +4,7 @@ Claim extraction runner.
 Pulls a paper from PostgreSQL, runs ClaimExtractorAgent, writes claim nodes
 to Graphiti via add_triplet, and persists claims to the claims table.
 """
+
 import logging
 
 from backend.agents.claim_extractor import ClaimExtractorAgent
@@ -23,7 +24,7 @@ async def run_extraction(paper_id: str) -> None:
 
     async with pool.connection() as conn:
         result = await conn.execute(
-            "SELECT title, hypothesis, methodology, findings, domain FROM papers WHERE id = %s",
+            "SELECT title, domain, body FROM papers WHERE id = %s",
             (paper_id,),
         )
         row = await result.fetchone()
@@ -32,17 +33,20 @@ async def run_extraction(paper_id: str) -> None:
         logger.error("Paper %s not found for extraction", paper_id)
         return
 
-    title, hypothesis, methodology, findings, domain = row
+    title, domain, body = row
+
+    if not body:
+        logger.warning("Paper %s has no body — skipping claim extraction", paper_id)
+        await _mark_extracted(pool, paper_id)
+        return
 
     agent = ClaimExtractorAgent()
     try:
         claims = await agent.run(
             paper_id=paper_id,
             title=title,
-            hypothesis=hypothesis,
-            methodology=methodology,
-            findings=findings,
             domain=domain,
+            body=body,
         )
     except Exception as e:
         logger.error("Claim extraction failed for paper %s: %s", paper_id, e)
@@ -57,9 +61,11 @@ async def run_extraction(paper_id: str) -> None:
 
     # Fetch embeddings for existing claims on this paper for dedup
     async with pool.connection() as conn:
-        existing_rows = await (await conn.execute(
-            "SELECT text FROM claims WHERE paper_id = %s", (paper_id,)
-        )).fetchall()
+        existing_rows = await (
+            await conn.execute(
+                "SELECT text FROM claims WHERE paper_id = %s", (paper_id,)
+            )
+        ).fetchall()
     existing_texts = [r[0] for r in existing_rows]
     existing_embeddings = []
     for text in existing_texts:
@@ -74,7 +80,9 @@ async def run_extraction(paper_id: str) -> None:
             cosine_similarity(claim_emb, ex) >= settings.claim_dedup_threshold
             for ex in existing_embeddings
         ):
-            logger.debug("Skipping duplicate claim (embedding dedup): %s", claim["text"][:60])
+            logger.debug(
+                "Skipping duplicate claim (embedding dedup): %s", claim["text"][:60]
+            )
             continue
 
         graphiti_uuid = await add_claim_to_graph(
@@ -105,7 +113,9 @@ async def run_extraction(paper_id: str) -> None:
     await _mark_extracted(pool, paper_id)
     logger.info(
         "Extracted %d claims from paper %s (%d skipped as duplicates)",
-        persisted, paper_id, len(claims) - persisted,
+        persisted,
+        paper_id,
+        len(claims) - persisted,
     )
 
 

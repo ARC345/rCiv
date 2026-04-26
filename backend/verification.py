@@ -4,6 +4,7 @@ Verification background job.
 Orchestrates PeerReviewAgent + AdversarialAgent, applies confidence scoring,
 and records results in the jobs table.
 """
+
 import asyncio
 import logging
 
@@ -29,6 +30,7 @@ async def _create_job(paper_id: str, job_type: str) -> str:
 
 async def _complete_job(job_id: str, result: dict) -> None:
     import json
+
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(
@@ -40,6 +42,7 @@ async def _complete_job(job_id: str, result: dict) -> None:
 
 async def _fail_job(job_id: str, error: str) -> None:
     import json
+
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(
@@ -102,7 +105,9 @@ async def run_verification(paper_id: str) -> None:
             "tags": tags,
         }
         await _complete_job(job_id, job_result)
-        logger.info(f"Verification complete for paper {paper_id}: score={new_score:.2f}, status={status}")
+        logger.info(
+            f"Verification complete for paper {paper_id}: score={new_score:.2f}, status={status}"
+        )
 
     except Exception as e:
         logger.error(f"Verification failed for paper {paper_id}: {e}")

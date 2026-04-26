@@ -1,8 +1,43 @@
+# Environment
 .env
+.env.local
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
 .pytest_cache/
-.pixi/
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
 dist/
+build/
 .venv/
+
+# Pixi
+.pixi/
+
+# Neo4j data (if mounted locally)
+neo4j/data/
+neo4j/logs/
+neo4j/import/
+neo4j/plugins/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Node (frontend)
+node_modules/
+frontend/.next/
+frontend/out/

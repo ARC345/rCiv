@@ -42,14 +42,9 @@ def map_to_paper(paper: dict) -> dict:
         "methodology": "See full abstract",
         "findings": abstract,
         "domain": paper["domain"],
+        "arxiv_id": paper["arxiv_id"],
         "confidence_score": INITIAL_SCORE,
-        "metadata": {
-            "tags": ["arxiv-seed"],
-            "arxiv_id": paper["arxiv_id"],
-            "rejection_reasons": [],
-            "challenge_count": 0,
-            "review_count": 0,
-        },
+        "tags": ["arxiv-seed"],
     }
 
 
@@ -136,7 +131,7 @@ async def enrich_with_citations(papers: list[dict]) -> list[dict]:
 
 async def already_seeded(conn, arxiv_id: str) -> bool:
     result = await conn.execute(
-        "SELECT 1 FROM papers WHERE metadata->>'arxiv_id' = %s LIMIT 1",
+        "SELECT 1 FROM papers WHERE arxiv_id = %s LIMIT 1",
         (arxiv_id,),
     )
     return await result.fetchone() is not None
@@ -151,8 +146,8 @@ async def insert_paper(conn, arxiv_id: str, mapped: dict) -> str | None:
         result = await conn.execute(
             """
             INSERT INTO papers (title, hypothesis, methodology, findings, domain,
-                                confidence_score, metadata)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                confidence_score, tags, arxiv_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (
@@ -162,7 +157,8 @@ async def insert_paper(conn, arxiv_id: str, mapped: dict) -> str | None:
                 mapped["findings"],
                 mapped["domain"],
                 mapped["confidence_score"],
-                json.dumps(mapped["metadata"]),
+                mapped["tags"],
+                mapped["arxiv_id"],
             ),
         )
         row = await result.fetchone()

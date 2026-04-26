@@ -2,20 +2,22 @@ import pytest
 
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import (
-    assign_tags, update_confidence,
-    VERIFIED_THRESHOLD, DISPUTED_THRESHOLD, SCORE_MIN, SCORE_MAX,
+    assign_tags,
+    update_confidence,
+    VERIFIED_THRESHOLD,
+    DISPUTED_THRESHOLD,
+    SCORE_MIN,
+    SCORE_MAX,
 )
-
-_DEFAULT_METADATA = '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
 
 
 async def _insert_paper(title: str = "Scoring Test") -> str:
     pool = await get_pool()
     async with pool.connection() as conn:
         result = await conn.execute(
-            "INSERT INTO papers (title, hypothesis, methodology, findings, domain, metadata) "
-            "VALUES (%s, %s, %s, %s, %s, %s::jsonb) RETURNING id",
-            (title, "H", "M", "F", "testing", _DEFAULT_METADATA),
+            "INSERT INTO papers (title, hypothesis, methodology, findings, domain) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (title, "H", "M", "F", "testing"),
         )
         row = await result.fetchone()
         await conn.commit()
@@ -82,6 +84,7 @@ async def test_assign_tags_boundary_disputed():
 async def test_assign_tags_preserves_non_status_tags():
     """Epistemic tags (e.g. court-ruled) must survive a status update."""
     from backend.scoring.confidence import add_tag
+
     paper_id = await _insert_paper("Tag Preservation Test")
     await add_tag(paper_id, "court-ruled")
     status, tags = await assign_tags(paper_id, 0.5)

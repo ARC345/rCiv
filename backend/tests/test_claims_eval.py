@@ -9,6 +9,7 @@ Run:
     pixi run pytest backend/tests/test_claims_eval.py -v
     pixi run pytest backend/tests/test_claims_eval.py -v -s  # for similarity report
 """
+
 import json
 from pathlib import Path
 
@@ -49,6 +50,7 @@ async def test_same_pairs_have_high_similarity():
     """Paraphrase pairs should exceed SAME_THRESHOLD."""
     try:
         from backend.db.graphiti_client import get_graphiti
+
         g = await get_graphiti()
     except Exception:
         pytest.skip("Graphiti unavailable")
@@ -74,6 +76,7 @@ async def test_contradiction_pairs_not_merged():
     """
     try:
         from backend.db.graphiti_client import get_graphiti
+
         g = await get_graphiti()
     except Exception:
         pytest.skip("Graphiti unavailable")
@@ -96,6 +99,7 @@ async def test_unrelated_pairs_have_low_similarity():
     """Unrelated pairs should fall below RELATED_THRESHOLD."""
     try:
         from backend.db.graphiti_client import get_graphiti
+
         g = await get_graphiti()
     except Exception:
         pytest.skip("Graphiti unavailable")
@@ -121,6 +125,7 @@ async def test_print_similarity_report():
     """
     try:
         from backend.db.graphiti_client import get_graphiti
+
         g = await get_graphiti()
     except Exception:
         pytest.skip("Graphiti unavailable")

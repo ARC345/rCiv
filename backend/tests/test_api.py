@@ -1,4 +1,5 @@
 import uuid
+import pytest
 from httpx import AsyncClient, ASGITransport
 from backend.main import app
 
@@ -13,8 +14,11 @@ BASE_PAPER = {
 
 # ── Health ────────────────────────────────────────────────────────────────────
 
+
 async def test_health():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -22,8 +26,11 @@ async def test_health():
 
 # ── Submit paper ──────────────────────────────────────────────────────────────
 
+
 async def test_submit_paper_returns_201():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/papers", json=BASE_PAPER)
     assert response.status_code == 201
     data = response.json()
@@ -31,20 +38,34 @@ async def test_submit_paper_returns_201():
     assert data["status"] == "preliminary"
     assert data["confidence_score"] == 0.5
     assert data["status"] == "preliminary"
-    assert "metadata" in data
+    assert "tags" in data
 
 
 async def test_submit_paper_response_has_all_fields():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/papers", json=BASE_PAPER)
     assert response.status_code == 201
     data = response.json()
-    for field in ("id", "title", "hypothesis", "methodology", "findings", "domain", "status", "confidence_score", "metadata"):
+    for field in (
+        "id",
+        "title",
+        "hypothesis",
+        "methodology",
+        "findings",
+        "domain",
+        "status",
+        "confidence_score",
+        "tags",
+    ):
         assert field in data, f"missing field: {field}"
 
 
 async def test_submit_paper_echoes_submitted_content():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/papers", json=BASE_PAPER)
     assert response.status_code == 201
     data = response.json()
@@ -56,24 +77,33 @@ async def test_submit_paper_echoes_submitted_content():
 
 
 async def test_submit_paper_missing_required_field_returns_422():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.post("/papers", json={
-            "title": "No hypothesis here",
-            "methodology": "None",
-            "findings": "None",
-            "domain": "testing",
-        })
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/papers",
+            json={
+                "title": "No hypothesis here",
+                "methodology": "None",
+                "findings": "None",
+                "domain": "testing",
+            },
+        )
     assert response.status_code == 422
 
 
 async def test_submit_paper_empty_body_returns_422():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/papers", json={})
     assert response.status_code == 422
 
 
 async def test_submit_paper_id_is_valid_uuid():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.post("/papers", json=BASE_PAPER)
     assert response.status_code == 201
     returned_id = response.json()["id"]
@@ -82,8 +112,11 @@ async def test_submit_paper_id_is_valid_uuid():
 
 # ── Retrieve paper ────────────────────────────────────────────────────────────
 
+
 async def test_get_paper_returns_submitted_paper():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         submit = await client.post("/papers", json=BASE_PAPER)
         paper_id = submit.json()["id"]
         response = await client.get(f"/papers/{paper_id}")
@@ -95,7 +128,9 @@ async def test_get_paper_returns_submitted_paper():
 
 
 async def test_get_paper_roundtrips_all_fields():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         submit = await client.post("/papers", json=BASE_PAPER)
         paper_id = submit.json()["id"]
         response = await client.get(f"/papers/{paper_id}")
@@ -108,39 +143,49 @@ async def test_get_paper_roundtrips_all_fields():
 
 
 async def test_get_paper_404_for_unknown_id():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.get("/papers/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
 
 
 async def test_get_paper_404_detail():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         response = await client.get("/papers/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
     assert "detail" in response.json()
 
 
 async def test_submit_then_get_returns_same_id():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
         submit = await client.post("/papers", json=BASE_PAPER)
         paper_id = submit.json()["id"]
         get = await client.get(f"/papers/{paper_id}")
     assert get.json()["id"] == paper_id
 
 
-import pytest
-
 @pytest.mark.asyncio
 async def test_submit_paper_enqueues_extraction_job(db_conn):
     from backend.db.postgres import get_pool
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.post("/papers", json={
-            "title": "Test Extraction Enqueue",
-            "hypothesis": "X causes Y",
-            "methodology": "RCT",
-            "findings": "X significantly causes Y (p<0.01)",
-            "domain": "cs.AI",
-        })
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/papers",
+            json={
+                "title": "Test Extraction Enqueue",
+                "hypothesis": "X causes Y",
+                "methodology": "RCT",
+                "findings": "X significantly causes Y (p<0.01)",
+                "domain": "cs.AI",
+            },
+        )
     assert response.status_code == 201
     paper_id = response.json()["id"]
 

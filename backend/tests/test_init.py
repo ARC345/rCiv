@@ -40,8 +40,17 @@ async def test_claims_table_exists():
             ORDER BY column_name
         """)
         cols = {r[0] for r in await result.fetchall()}
-    assert {"id", "paper_id", "text", "claim_type", "confidence_score",
-            "status", "graphiti_node_uuid", "created_at", "updated_at"} <= cols
+    assert {
+        "id",
+        "paper_id",
+        "text",
+        "claim_type",
+        "confidence_score",
+        "status",
+        "graphiti_node_uuid",
+        "created_at",
+        "updated_at",
+    } <= cols
 
 
 @pytest.mark.asyncio

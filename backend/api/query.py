@@ -97,9 +97,7 @@ async def query_papers(request: QueryRequest):
     )
 
 
-async def _fetch_ranked_claims(
-    graph_results, limit: int
-) -> list[RankedClaim]:
+async def _fetch_ranked_claims(graph_results, limit: int) -> list[RankedClaim]:
     """
     Fetch claims for papers matched by Graphiti search, rank by
     confidence * relevance * recency, and return top `limit` results.

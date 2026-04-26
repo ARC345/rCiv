@@ -1,7 +1,5 @@
 from backend.db.postgres import get_pool
 
-_DEFAULT_METADATA = '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
-
 
 async def init_postgres():
     pool = await get_pool()
@@ -18,7 +16,8 @@ async def init_postgres():
                 status           TEXT NOT NULL DEFAULT 'preliminary'
                                      CHECK (status IN ('preliminary', 'verified', 'disputed', 'retracted')),
                 confidence_score FLOAT NOT NULL DEFAULT 0.5,
-                metadata         JSONB NOT NULL DEFAULT '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}',
+                tags             TEXT[] NOT NULL DEFAULT '{}',
+                arxiv_id         TEXT,
                 graphiti_synced  BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at       TIMESTAMPTZ DEFAULT NOW(),
                 updated_at       TIMESTAMPTZ DEFAULT NOW()
@@ -36,7 +35,7 @@ async def init_postgres():
                 domain           TEXT NOT NULL,
                 confidence_score FLOAT NOT NULL,
                 status           TEXT NOT NULL,
-                metadata         JSONB NOT NULL,
+                tags             TEXT[] NOT NULL DEFAULT '{}',
                 patch_note       TEXT,
                 revised_at       TIMESTAMPTZ DEFAULT NOW()
             )
@@ -45,21 +44,24 @@ async def init_postgres():
             CREATE INDEX IF NOT EXISTS paper_revisions_paper_id_idx
             ON paper_revisions (paper_id, revision_number DESC)
         """)
-        # Migrations: tags → metadata
+        # Migrations: metadata → tags + arxiv_id
         await conn.execute("""
             ALTER TABLE papers
-                ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL
-                DEFAULT '{"tags": [], "rejection_reasons": [], "challenge_count": 0, "review_count": 0}'
+                ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}'
         """)
         await conn.execute("""
-            ALTER TABLE papers DROP COLUMN IF EXISTS tags
+            ALTER TABLE papers
+                ADD COLUMN IF NOT EXISTS arxiv_id TEXT
+        """)
+        await conn.execute("""
+            ALTER TABLE papers DROP COLUMN IF EXISTS metadata
         """)
         await conn.execute("""
             ALTER TABLE paper_revisions
-                ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'
+                ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}'
         """)
         await conn.execute("""
-            ALTER TABLE paper_revisions DROP COLUMN IF EXISTS tags
+            ALTER TABLE paper_revisions DROP COLUMN IF EXISTS metadata
         """)
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
@@ -114,4 +116,8 @@ async def init_postgres():
         """)
         await conn.execute("""
             CREATE INDEX IF NOT EXISTS jobs_claim_id_idx ON jobs (claim_id)
+        """)
+        await conn.execute("""
+            ALTER TABLE papers
+                ADD COLUMN IF NOT EXISTS body TEXT
         """)
