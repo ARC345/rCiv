@@ -1,4 +1,4 @@
-[project]
+[workspace]
 name = "ras"
 version = "0.1.0"
 description = "RAS Research Platform — Verified Knowledge Commons"
