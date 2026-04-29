@@ -143,3 +143,7 @@ async def init_postgres():
             CREATE INDEX IF NOT EXISTS pending_amendments_status_idx
             ON pending_amendments (status)
         """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS pending_amendments_paper_id_idx
+            ON pending_amendments (paper_id)
+        """)
