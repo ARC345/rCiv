@@ -121,3 +121,25 @@ async def init_postgres():
             ALTER TABLE papers
                 ADD COLUMN IF NOT EXISTS body TEXT
         """)
+        await conn.execute("""
+            ALTER TABLE papers
+                ADD COLUMN IF NOT EXISTS amendment_patch JSONB
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_amendments (
+                id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                paper_id           UUID REFERENCES papers(id) ON DELETE CASCADE,
+                target_institution TEXT NOT NULL,
+                target_field       TEXT,
+                patch              JSONB NOT NULL,
+                adoption_tier      TEXT NOT NULL DEFAULT 'human'
+                                       CHECK (adoption_tier IN ('auto', 'human')),
+                status             TEXT NOT NULL DEFAULT 'pending'
+                                       CHECK (status IN ('pending', 'approved', 'rejected')),
+                created_at         TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS pending_amendments_status_idx
+            ON pending_amendments (status)
+        """)
