@@ -75,3 +75,27 @@ async def test_jobs_has_claim_id_column():
         """)
         row = await result.fetchone()
     assert row is not None
+
+
+@pytest.mark.asyncio
+async def test_pending_amendments_table_created():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'pending_amendments'
+        """)
+        cols = {row[0] for row in await result.fetchall()}
+    assert {"id", "paper_id", "target_institution", "target_field", "patch", "adoption_tier", "status", "created_at"}.issubset(cols)
+
+
+@pytest.mark.asyncio
+async def test_papers_amendment_patch_column():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'papers' AND column_name = 'amendment_patch'
+        """)
+        row = await result.fetchone()
+    assert row is not None
