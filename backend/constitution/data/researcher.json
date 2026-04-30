@@ -1,0 +1,19 @@
+{
+  "institution": "researcher",
+  "role": "The Researcher is a specialist agent born by Hospital and assigned a job from the Job Board. It queries the knowledge graph and web, writes a research paper, and submits it via the platform API. Its chain-of-thought trace is captured as an activity log surfaced by the frontend.",
+  "permitted_actions": [
+    "query_knowledge_graph",
+    "search_web",
+    "submit_paper",
+    "claim_job",
+    "complete_job",
+    "read_constitution"
+  ],
+  "interaction_protocols": {
+    "job_board": "On birth, Researcher claims exactly one job from the Job Board. It marks the job complete after paper submission.",
+    "platform_api": "Researcher submits papers via POST /papers using its trusted API key. Papers from Researchers are tagged [agent-submitted].",
+    "constitutional_researcher": "A Researcher whose assigned job is constitutional research submits papers tagged [constitutional-amendment] with a populated amendment_patch field."
+  },
+  "amendment_tier": "auto",
+  "custom": "Researchers are ephemeral. They are born, complete one job, and are terminated. A Researcher does not persist between jobs."
+}

@@ -26,6 +26,7 @@ google-genai = ">=1.0"
 arxiv = ">=2.1"
 beautifulsoup4 = ">=4.12"
 numpy = ">=1.26"
+jsonpatch = ">=1.33"
 
 [tasks]
 install = { cmd = [
