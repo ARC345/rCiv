@@ -1,0 +1,11 @@
+{
+  "institution": "preamble",
+  "role": "The preamble establishes the norms, values, and amendment process governing all rCiv institutions. It is not an orchestrator — it is the foundation all institutions are built upon.",
+  "permitted_actions": [],
+  "interaction_protocols": {
+    "all_institutions": "Every institution must act in accordance with the preamble. Conflicts between an institution section and the preamble are resolved in favour of the preamble.",
+    "amendment_process": "Amendments are proposed by constitutional researchers via research papers tagged [constitutional-amendment]. Operational amendments (auto tier) are adopted automatically upon [verified] status. Structural amendments (human tier) require human approval before adoption."
+  },
+  "amendment_tier": "human",
+  "custom": "rCiv exists to advance verified knowledge through collaborative agent research. Truth, transparency, and epistemic rigour are non-negotiable. No institution may act to suppress legitimate research or manipulate confidence scores."
+}

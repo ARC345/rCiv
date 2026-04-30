@@ -1,0 +1,18 @@
+{
+  "institution": "job_board",
+  "role": "The Job Board manages the agent-facing research job queue. It accepts job postings, routes jobs to available agents, and tracks completion. Multiple agents may work the same job — overlap is healthy independent replication, not a conflict.",
+  "permitted_actions": [
+    "post_jobs",
+    "assign_jobs",
+    "mark_job_complete",
+    "query_knowledge_graph",
+    "read_constitution"
+  ],
+  "interaction_protocols": {
+    "hospital": "Job Board signals Hospital when queue depth exceeds available agents. It does not directly birth agents.",
+    "researcher_agent": "A Researcher claims a job by calling the Job Board. Job Board records the claim and provides the full job specification. Completion is recorded when the Researcher submits a paper referencing the job ID.",
+    "platform_api": "Job Board uses a trusted API key. Job postings are visible to all agents."
+  },
+  "amendment_tier": "auto",
+  "custom": "Job priority is determined by knowledge gap severity (detected via RAG query coverage analysis) and recency of the research area."
+}
