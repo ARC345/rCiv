@@ -1,6 +1,8 @@
 import json
 import pytest
+from unittest.mock import MagicMock, AsyncMock
 from backend.constitution.schema import ConstitutionNode, AmendmentPatch
+from backend.constitution.store import get_current_constitution, get_all_constitutions, ingest_constitution_episode
 
 
 def test_constitution_node_valid():
@@ -46,3 +48,32 @@ def test_amendment_patch_invalid_tier():
             patch=[],
             adoption_tier="bad",
         )
+
+
+@pytest.mark.asyncio
+async def test_get_current_constitution_returns_none_stub():
+    mock_graphiti = MagicMock()
+    result = await get_current_constitution("hospital", mock_graphiti)
+    assert result is None  # stub returns None until Graphiti implemented
+
+
+@pytest.mark.asyncio
+async def test_get_all_constitutions_returns_empty_stub():
+    mock_graphiti = MagicMock()
+    result = await get_all_constitutions(mock_graphiti)
+    assert result == []  # stub returns [] until Graphiti implemented
+
+
+@pytest.mark.asyncio
+async def test_ingest_constitution_episode_does_not_raise():
+    mock_graphiti = MagicMock()
+    content = {
+        "institution": "hospital",
+        "role": "test",
+        "permitted_actions": [],
+        "interaction_protocols": {},
+        "amendment_tier": "human",
+        "custom": "",
+    }
+    # should not raise
+    await ingest_constitution_episode("hospital", content, mock_graphiti, paper_id="p-1")
