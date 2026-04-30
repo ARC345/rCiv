@@ -2,6 +2,7 @@ import json
 import logging
 
 import jsonpatch
+from graphiti_core import Graphiti
 
 from backend.constitution.store import get_current_constitution, ingest_constitution_episode
 from backend.db.postgres import get_pool
@@ -13,7 +14,7 @@ async def apply_amendment(
     target_institution: str,
     patch_ops: list[dict],
     paper_id: str,
-    graphiti,
+    graphiti: Graphiti,
 ) -> dict:
     current = await get_current_constitution(target_institution, graphiti)
     if current is None:
@@ -21,7 +22,7 @@ async def apply_amendment(
     patch = jsonpatch.JsonPatch(patch_ops)
     updated = patch.apply(current)
     await ingest_constitution_episode(target_institution, updated, graphiti, paper_id=paper_id)
-    logger.info(f"Applied amendment to {target_institution} from paper {paper_id}")
+    logger.info(f"Auto-applied amendment to {target_institution} from paper {paper_id}")
     return updated
 
 

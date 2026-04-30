@@ -50,18 +50,19 @@ def test_amendment_patch_invalid_tier():
         )
 
 
+# TODO: replace these stub tests with real Neo4j mock tests when store.py is implemented
 @pytest.mark.asyncio
 async def test_get_current_constitution_returns_none_stub():
     mock_graphiti = MagicMock()
     result = await get_current_constitution("hospital", mock_graphiti)
-    assert result is None  # stub returns None until Graphiti implemented
+    assert result is None  # stub — real impl queries Neo4j via graphiti._driver
 
 
 @pytest.mark.asyncio
 async def test_get_all_constitutions_returns_empty_stub():
     mock_graphiti = MagicMock()
     result = await get_all_constitutions(mock_graphiti)
-    assert result == []  # stub returns [] until Graphiti implemented
+    assert result == []  # stub — real impl queries all constitution episodes
 
 
 @pytest.mark.asyncio
@@ -75,5 +76,5 @@ async def test_ingest_constitution_episode_does_not_raise():
         "amendment_tier": "human",
         "custom": "",
     }
-    # should not raise
+    # stub — real impl calls graphiti.add_episode with group_id='constitution'
     await ingest_constitution_episode("hospital", content, mock_graphiti, paper_id="p-1")
