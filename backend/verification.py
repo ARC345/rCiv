@@ -6,10 +6,13 @@ and records results in the jobs table.
 """
 
 import asyncio
+import json
 import logging
 
 from backend.agents.adversarial import AdversarialAgent
 from backend.agents.peer_review import PeerReviewAgent
+from backend.constitution.amend import apply_amendment, flag_for_human_review
+from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import assign_tags, update_confidence
 
@@ -71,6 +74,18 @@ async def _fetch_paper(paper_id: str) -> dict | None:
     }
 
 
+async def _fetch_amendment_patch(paper_id: str) -> dict | None:
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT amendment_patch FROM papers WHERE id = %s", (paper_id,)
+        )
+        row = await result.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+
+
 async def run_verification(paper_id: str) -> None:
     """
     Run peer review + adversarial evaluation for a paper.
@@ -95,6 +110,26 @@ async def run_verification(paper_id: str) -> None:
         total_delta = peer_result["confidence_delta"] + adv_result["confidence_delta"]
         new_score = await update_confidence(paper_id, total_delta)
         status, tags = await assign_tags(paper_id, new_score)
+
+        if status == "verified" and "constitutional-amendment" in tags:
+            patch_data = await _fetch_amendment_patch(paper_id)
+            if patch_data:
+                graphiti = await get_graphiti()
+                tier = patch_data.get("adoption_tier", "human")
+                if tier == "auto":
+                    await apply_amendment(
+                        target_institution=patch_data["target_institution"],
+                        patch_ops=patch_data["patch"],
+                        paper_id=paper_id,
+                        graphiti=graphiti,
+                    )
+                else:
+                    await flag_for_human_review(
+                        paper_id=paper_id,
+                        target_institution=patch_data["target_institution"],
+                        target_field=patch_data.get("target_field"),
+                        patch_ops=patch_data["patch"],
+                    )
 
         job_result = {
             "peer_review": peer_result,
