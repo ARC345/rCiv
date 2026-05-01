@@ -33,6 +33,7 @@ class PaperSubmission(BaseModel):
     findings: str
     domain: str
     body: str
+    amendment_patch: dict | None = None
 
 
 class PaperPatch(BaseModel):
@@ -135,8 +136,8 @@ async def submit_paper(paper: PaperSubmission):
         async for conn in get_conn():
             result = await conn.execute(
                 """
-                INSERT INTO papers (title, hypothesis, methodology, findings, domain, body)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO papers (title, hypothesis, methodology, findings, domain, body, amendment_patch)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, title, hypothesis, methodology, findings, domain,
                           status, confidence_score, tags, arxiv_id
                 """,
@@ -147,6 +148,7 @@ async def submit_paper(paper: PaperSubmission):
                     paper.findings,
                     paper.domain,
                     paper.body,
+                    json.dumps(paper.amendment_patch) if paper.amendment_patch else None,
                 ),
             )
             row = await result.fetchone()

@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from backend.verification import run_verification
 
@@ -94,6 +94,42 @@ async def test_verification_handles_agent_failure():
         await run_verification("paper-fail")
 
     mock_fail.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_constitutional_amendment_auto_triggers_apply():
+    paper_id = "paper-const-001"
+    paper_data = {
+        "title": "Amend Hospital permitted_actions",
+        "hypothesis": "...", "methodology": "...", "findings": "...", "domain": "governance",
+    }
+    amendment_patch_data = {
+        "target_institution": "hospital",
+        "target_field": "permitted_actions",
+        "patch": [{"op": "add", "path": "/permitted_actions/-", "value": "suspend_agents"}],
+        "adoption_tier": "auto",
+    }
+
+    with patch("backend.verification._fetch_paper", AsyncMock(return_value=paper_data)), \
+         patch("backend.verification._create_job", AsyncMock(return_value="job-1")), \
+         patch("backend.verification._complete_job", AsyncMock()), \
+         patch("backend.verification.PeerReviewAgent") as MockPeer, \
+         patch("backend.verification.AdversarialAgent") as MockAdv, \
+         patch("backend.verification.update_confidence", AsyncMock(return_value=0.96)), \
+         patch("backend.verification.assign_tags", AsyncMock(return_value=("verified", ["constitutional-amendment"]))), \
+         patch("backend.verification._fetch_amendment_patch", AsyncMock(return_value=amendment_patch_data)), \
+         patch("backend.verification.apply_amendment", AsyncMock()) as mock_apply, \
+         patch("backend.verification.get_graphiti", AsyncMock(return_value=MagicMock())):
+
+        MockPeer.return_value.run = AsyncMock(return_value={"confidence_delta": 0.2})
+        MockAdv.return_value.run = AsyncMock(return_value={"confidence_delta": 0.1})
+
+        from backend.verification import run_verification
+        await run_verification(paper_id)
+
+        mock_apply.assert_called_once()
+        call_kwargs = mock_apply.call_args.kwargs
+        assert call_kwargs["target_institution"] == "hospital"
 
 
 @pytest.mark.asyncio
