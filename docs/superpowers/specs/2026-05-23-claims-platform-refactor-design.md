@@ -16,13 +16,13 @@ This refactor rebuilds the backend around claims as the sole unit. Papers are re
 
 ## Approach
 
-Schema-first hard cut (Option C):
+Schema-first hard cut:
 
 1. Drop the papers table, rebuild PostgreSQL schema around claims + sources
-2. Implement new API endpoints task by task
-3. Remove all paper-centric code in a final cleanup commit
+2. Implement new API endpoints task by task (T2–T10)
+3. Remove all paper-centric code in a final cleanup commit (T11)
 
-Old and new models are fundamentally incompatible — strangler fig doesn't apply. Feature branch stays red between T1 and T3; that's acceptable.
+Old and new models are fundamentally incompatible. The feature branch goes red after T1 and stays red until T3 when the new API is wired. This is acceptable on a feature branch. The DB init tests will be deleted as part of T11 and replaced by new schema tests.
 
 ---
 
@@ -32,43 +32,56 @@ Old and new models are fundamentally incompatible — strangler fig doesn't appl
 
 **`sources`** — canonical source records, created implicitly on claim submission
 
+```sql
+CREATE TABLE sources (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    url         TEXT NOT NULL UNIQUE,
+    source_type TEXT NOT NULL CHECK (source_type IN ('arxiv', 'doi', 'url', 'agent')),
+    title       TEXT,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
 ```
-id          UUID PK
-url         TEXT NOT NULL UNIQUE
-source_type TEXT CHECK ('arxiv', 'doi', 'url', 'agent')
-title       TEXT (nullable)
-created_at  TIMESTAMPTZ
-```
+
+Agent-submitted claims use the `agent://` URI scheme for `url` (e.g. `agent://hospital-1`), with `source_type = 'agent'`. This satisfies the vision requirement that every claim has a source reference without adding a separate `agent_id` column.
 
 **`claims`** — the only knowledge unit
 
-```
-id          UUID PK
-text        TEXT NOT NULL
-source_id   UUID FK → sources(id)  NOT NULL
-confidence  FLOAT NOT NULL DEFAULT 0.4
-tags        TEXT[] DEFAULT '{preliminary}'
-created_at  TIMESTAMPTZ
-updated_at  TIMESTAMPTZ
+```sql
+CREATE TABLE claims (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    text        TEXT NOT NULL,
+    source_id   UUID NOT NULL REFERENCES sources(id),
+    claim_type  TEXT NOT NULL CHECK (claim_type IN ('empirical', 'methodological', 'conceptual', 'boundary')),
+    confidence  FLOAT NOT NULL DEFAULT 0.4,
+    tags        TEXT[] NOT NULL DEFAULT '{preliminary}',
+    created_at  TIMESTAMPTZ DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX claims_source_id_idx ON claims (source_id);
 ```
 
 **`jobs`** — async work queue
 
-```
-id          UUID PK
-claim_id    UUID FK → claims(id)
-job_type    TEXT CHECK ('conflict_detection')
-status      TEXT CHECK ('pending', 'running', 'done', 'failed')
-description TEXT (nullable)
-created_at  TIMESTAMPTZ
-updated_at  TIMESTAMPTZ
+```sql
+CREATE TABLE jobs (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    claim_id    UUID NOT NULL REFERENCES claims(id),
+    job_type    TEXT NOT NULL CHECK (job_type IN ('conflict_detection')),
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'completed', 'failed')),
+    description TEXT,
+    created_at  TIMESTAMPTZ DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX jobs_claim_id_idx ON jobs (claim_id);
 ```
 
-**Removed:** `papers` table, `paper_id` columns everywhere, `claims_extracted` flag.
+**`api_keys`** — retained unchanged from current schema (auth enforcement deferred to M3).
+
+**Removed:** `papers` table, `paper_id` columns everywhere, `claims_extracted` flag, old `jobs` schema.
 
 ### Graphiti / Neo4j
 
-Claim nodes only. No source nodes — sources are queryable via `attributes.source_id`.
+Claim nodes only. No source nodes for M1 — sources are queryable by filtering on `attributes.source_id` since Graphiti node attributes are queryable.
 
 Each claim node:
 - `name` = claim text
@@ -86,12 +99,15 @@ Edges between claims: `SUPPORTS`, `CONTRADICTS`, `SUPERSEDES`, `CITES` — popul
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/claims` | Submit a claim. Requires `text`, `source_url`, `claim_type`. Creates source record if URL not seen before. Enqueues `conflict_detection` job. |
-| `GET` | `/claims` | List claims. Filters: `tag`, `claim_type`, `min_confidence`, `max_confidence`, `source_id`. |
+| `POST` | `/claims` | Submit a claim. Body: `text`, `source_url`, `claim_type`. Creates source record if URL not seen before. Enqueues `conflict_detection` job. |
+| `GET` | `/claims` | List claims. Filters: `tag`, `claim_type`, `source_type`, `min_confidence`, `max_confidence`, `source_id`. Note: `source_type` filter requires a JOIN to the `sources` table (`claims JOIN sources ON claims.source_id = sources.id WHERE sources.source_type = ?`). |
 | `GET` | `/claims/{id}` | Single claim with confidence, tags, source ref. |
-| `POST` | `/claims/{id}/challenge` | Re-enqueues `conflict_detection` job. Returns job id. |
+| `POST` | `/claims/{id}/challenge` | Re-enqueues `conflict_detection` job. Returns job id. Note: confidence penalty on challenge is not applied in M1 — scoring is stubbed. |
 
-No delete endpoint — claims are permanent, only superseded or tagged.
+**No delete endpoint** — claims are permanent, only superseded or tagged. This overrides the `DELETE /claims/{id}` entry in the M1 milestone scope (which was written before this architectural decision was settled). The milestone spec (`planning/milestones/M1-claims-platform.md`) must be updated before implementation begins — three entries are superseded by this spec:
+- **DELETE endpoint** — removed entirely, no delete ever
+- **T1 field list** — `source_url`, `source_type`, `agent_id` directly on claims is replaced by the separate `sources` table + FK
+- **T5 behavior** — "drops confidence" is not applied in M1; challenge only re-enqueues conflict detection since scoring is stubbed
 
 ### Sources
 
@@ -120,20 +136,26 @@ Poll-based worker, `SELECT FOR UPDATE SKIP LOCKED`. Single loop handles all job 
 **Conflict detection algorithm:**
 
 1. Embed claim text via Graphiti embedder
-2. RAG search for semantically similar claim nodes (exclude same source)
+2. RAG search for semantically similar claim nodes (exclude same `source_id`)
 3. For each result above similarity threshold (0.75): LLM stance check → `contradicts | supports | unrelated`
 4. If conflict: add `CONTRADICTS` edge in Graphiti, tag both claims `[conflicting]` in PostgreSQL
 5. If support: add `SUPPORTS` edge in Graphiti
-6. Mark job `done`
+6. Mark job `completed`
 
 LLM stance check: structured JSON output, cheap model (Groq/Gemini flash).
 
-**Confidence scoring:** stub only for M1. `update_claim_confidence()` raises `NotImplementedError` — to be implemented in beta.
+---
 
-Tag thresholds (wired up when scoring is implemented):
-- `verified` ≥ 0.85
-- `preliminary` 0.31–0.84
-- `disputed` ≤ 0.30
+## Confidence Scoring
+
+Confidence scoring is a stub for M1. `update_claim_confidence()` raises `NotImplementedError` — full model implemented in beta.
+
+M1 milestone task T7 is therefore scoped as: **stub `update_claim_confidence()` with `NotImplementedError` and document the threshold model in comments.** Not a full implementation.
+
+Tag thresholds (documented here for beta implementation):
+- `[verified]` ≥ 0.85
+- `[preliminary]` 0.31–0.84
+- `[disputed]` ≤ 0.30
 
 ---
 
@@ -147,6 +169,7 @@ Same webhook delivery pattern as existing `backend/events.py`.
 | `claim.challenged` | `POST /claims/{id}/challenge` succeeds |
 | `claim.conflict_detected` | Worker finds a conflicting pair |
 | `claim.tag_changed` | Any tag added/removed on a claim |
+| `claim.superseded` | A `SUPERSEDES` edge is written between two claims (constitutional amendments, T8) |
 
 ---
 
@@ -167,7 +190,8 @@ Same webhook delivery pattern as existing `backend/events.py`.
 | Item | When |
 |------|------|
 | Confidence scoring model | Beta |
-| Constitutional claims (`[constitutional]` tag, admin-only write, `SUPERSEDES` edge) | M1 T8 |
 | Source nodes in Graphiti | M2 (arXiv seeding) |
 | Auth enforcement | M3 |
 | Court / formal dispute resolution | Post-MVP |
+
+Note: Constitutional claims (T8) and the full claim lifecycle integration tests (T10) are in-scope M1 tasks, not deferred — they appear in the milestone task list.
