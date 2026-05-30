@@ -16,6 +16,23 @@ def register_webhook(event_type: str, url: str, secret: str = "") -> None:
     _webhooks.setdefault(event_type, []).append({"url": url, "secret": secret})
 
 
+def list_webhooks() -> dict[str, list[dict]]:
+    """Return all registered webhooks grouped by event_type."""
+    return dict(_webhooks)
+
+
+def unregister_webhook(event_type: str, url: str) -> bool:
+    """Remove a webhook registration. Returns True if removed, False if not found."""
+    hooks = _webhooks.get(event_type)
+    if hooks is None:
+        return False
+    before = len(hooks)
+    _webhooks[event_type] = [h for h in hooks if h["url"] != url]
+    if not _webhooks[event_type]:
+        del _webhooks[event_type]
+    return len(_webhooks.get(event_type, [])) < before
+
+
 async def emit(event_type: str, payload: dict) -> None:
     """Emit an event to all matching webhooks (fire-and-forget)."""
     targets = list(_webhooks.get(event_type, []))
