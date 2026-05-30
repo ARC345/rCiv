@@ -128,7 +128,7 @@ This is `ClaimStanceAgent` — the 2026-05-23 plan's three-way `ConflictCheckerA
 
 ## Resolution Flow
 
-### `POST /claims` (fast, non-blocking — honors ADR-006)
+### `POST /claims` (fast, non-blocking submission)
 
 ```
 1. get_or_create source(url, source_type, title)
@@ -147,41 +147,51 @@ Explicit-intent submissions (`supersedes_id` present — i.e. constitutional ame
 
 ```
 load claim (text, claim_type, status); skip if status == 'merged'
+is_first_resolution = (status == 'pending')   # a pending claim has exactly ONE claim_sources row
 candidates = graphiti node-search(text, label="Claim",
                                   filter status='resolved',
                                   top_k, score >= STANCE_SIMILARITY_THRESHOLD)
 
 verdicts = [(c, ClaimStanceAgent.run(claim.text, c.text)) for c in candidates]
 
-# 1. Equivalence wins first
-equiv = highest-similarity candidate whose verdict == 'equivalent'
+# 1. Equivalence wins first — but ONLY for a pending claim's first resolution.
+#    A resolved canonical already has a graph node + edges; merging it away would
+#    require deleting that node (violates no-delete). So challenge-driven re-resolution
+#    of a resolved claim re-runs edge inference below but never merges the canonical away.
+equiv = (highest-similarity candidate whose verdict == 'equivalent') if is_first_resolution else None
 if equiv:
-    re-point claim_sources rows: claim_id -> equiv.claim_id
+    # The pending claim has exactly one claim_sources row -> exactly one source_id.
+    re-point that claim_sources row: claim_id -> equiv.claim_id
         (ON CONFLICT (claim_id, source_id) DO NOTHING — source already backs canonical)
     INSERT claim_merges (from=claim_id, into=equiv.claim_id, score, verdict, model)
     UPDATE claims SET status='merged' WHERE id = claim_id   # tombstone, not delete
-    reweight equiv.confidence            # stubbed in M1 (see Confidence)
-    emit claim.merged {from, into, source_id, score, verdict}
+    # M1: confidence is NOT recomputed here — update_claim_confidence() raises
+    # NotImplementedError (see Confidence). Reweighting hooks in at beta. No-op for M1.
+    emit claim.merged {from: claim_id, into: equiv.claim_id, source_id, score, verdict}
     return                                # no node created for the merged claim
 
-# 2. Otherwise this claim is canonical
-node_uuid = graphiti.add_claim_node(text, claim_type, claim_id, confidence)
-UPDATE claims SET graphiti_node_uuid=node_uuid, status='resolved' WHERE id=claim_id
-emit claim.resolved
+# 2. Otherwise this claim is canonical (first resolution with no equivalent,
+#    or a re-resolution of an already-resolved claim — create node only if absent).
+if not graphiti_node_uuid:
+    node_uuid = graphiti.add_claim_node(text, claim_type, claim_id, confidence)
+    UPDATE claims SET graphiti_node_uuid=node_uuid, status='resolved' WHERE id=claim_id
+    emit claim.resolved
 for (c, verdict) in verdicts:
     if verdict == 'supports':    add_stance_edge(claim, c, 'supports')
     if verdict == 'contradicts': add_stance_edge(claim, c, 'contradicts')
                                  tag both [conflicting]; emit claim.conflict_detected
 ```
 
-If Graphiti or the LLM is unavailable, the job fails and is retried; the claim stays `pending` and queryable in PostgreSQL but absent from semantic search until resolved (a window of seconds). This preserves ADR-006's "store regardless."
+**Relationship to ADR-006/007.** This keeps ADR-006's intent — submission is non-blocking and the claim is *stored regardless* (in PostgreSQL) the moment `POST` returns — but **changes ADR-006's timing**: the graph *node* is created after resolution rather than immediately, so a just-submitted claim is listable in PostgreSQL but absent from semantic search for a few seconds until `resolve` runs. This trade is deliberate (it avoids a transient duplicate node that would later need deleting). ADR-006 should be annotated to record this timing change. Edge inference (`SUPPORTS`/`CONTRADICTS`) remains asynchronous, exactly as ADR-006/007 specify. If Graphiti or the LLM is unavailable, the `resolve` job fails and is retried; the claim stays `pending` until it succeeds.
 
 ---
 
 ## Merge Semantics
 
-- A merge **moves provenance, not knowledge**: `claim_sources` rows re-point to the canonical; the merged `claims` row stays as a `merged` tombstone. No row and no graph node is ever deleted.
-- **Reversible:** to un-merge, read the `claim_merges` row, re-point the affected `claim_sources` rows back to `from_claim_id`, set its status to `pending`, and re-enqueue `resolve`. (M1 ships the data to support this; an un-merge endpoint is deferred.)
+- **Pending-only.** Equivalence merging happens **only on a claim's first resolution** (`status='pending'`). An already-`resolved` canonical owns a graph node and edges; merging it away would require deleting that node, which violates no-delete. A pending claim has exactly one `claim_sources` row, so a merge re-points exactly one source — which is why `claim.merged` carries a single `source_id`.
+- A merge **moves provenance, not knowledge**: that one `claim_sources` row re-points to the canonical; the merged `claims` row stays as a `merged` tombstone. No row and no graph node is ever deleted.
+- **`merged_into` is derived, not stored.** A claim is merged at most once, so its forward pointer is `claim_merges.into_claim_id` for the row where `from_claim_id = {id}`. The API resolves it on read; there is no column on `claims`. (`merged_from[]` on a canonical is the reverse: `from_claim_id` for all rows where `into_claim_id = {id}`.)
+- **Reversible:** to un-merge, read the `claim_merges` row, re-point the affected `claim_sources` row back to `from_claim_id`, set its status to `pending`, and re-enqueue `resolve`. (M1 ships the data to support this; an un-merge endpoint is deferred.)
 - **Re-point conflict:** if the canonical already has a `claim_sources` row for the same source, the re-point is a no-op (`ON CONFLICT DO NOTHING`) — that source already backs the claim.
 - **Challenge of a merged id:** `POST /claims/{merged_id}/challenge` follows `merged_into` and re-enqueues `resolve` for the canonical.
 
@@ -221,7 +231,7 @@ No delete endpoint. No `POST /sources`. No sub-resource endpoints — `sources[]
 | `claim.tag_changed` | Any tag added/removed (incl. `[conflicting]`, `[constitutional]`) |
 | `claim.superseded` | A `SUPERSEDES` edge is written (constitutional amendments) |
 
-Same webhook delivery pattern as the existing `backend/events.py`.
+Same webhook delivery pattern as the existing `backend/events.py`. `claim.challenged` carries the **canonical** claim id actually re-enqueued (after following `merged_into` for a merged id), plus the originally-requested id. `claim.resolved` and `claim.merged` are new events not in the M1 milestone's event list (which predates this spec) — the milestone event list is amended to include them.
 
 ---
 
@@ -249,7 +259,7 @@ M1 **defers:** admin-only write. Auth is M3, so submission carries a `# TODO: au
 
 `init_postgres()` becomes pure `CREATE TABLE IF NOT EXISTS` for `sources`, `claims`, `claim_sources`, `claim_merges`, `jobs`, `api_keys`. **No `DROP` on startup** — the every-restart wipe in the old plan would erase M2's seeded claims.
 
-The one-time papers→claims hard cut moves to an explicit, deliberately-run reset: a `pixi run db-reset` task that drops the legacy paper tables and any prior claim tables, then re-runs `init_postgres()`. Run once during the M1 migration, never on boot.
+The one-time papers→claims hard cut moves to an explicit, deliberately-run reset: a `pixi run db-reset` task that drops, in FK-safe order, the legacy and prior tables — `jobs`, `claim_merges`, `claim_sources`, `claims`, `paper_revisions`, `papers` (each `IF EXISTS … CASCADE`) — then re-runs `init_postgres()`. `sources` and `api_keys` are preserved. Run once during the M1 migration, never on boot.
 
 ---
 
@@ -295,4 +305,5 @@ The rest of the 2026-05-23 spec (sources table, removed paper endpoints/agents/e
 
 - **LLM false-merge** remains possible; mitigated by the `claim_merges` audit log and reversibility, not eliminated. Acceptable given merges are inspectable and undoable.
 - **Two pre-existing canonicals both equivalent** to a new claim indicates they should have been merged earlier; M1 merges into the best match and does not attempt transitive consolidation (deferred).
+- **Concurrent-submission race:** two equivalent claims submitted close together can both be `pending` when their `resolve` jobs run. Each search filters candidates to `status='resolved'`, so neither sees the other and **both become canonical** — a duplicate that no later pass reconciles in M1 (it would need the deferred transitive consolidation, or a challenge on one of them). Accepted for M1; the merge log + reversibility make it correctable later.
 - **Async window:** a just-submitted claim is in PostgreSQL (listable) but not in semantic search until `resolve` completes. Acceptable for M1.
