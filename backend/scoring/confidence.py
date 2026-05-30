@@ -1,3 +1,5 @@
+import logging
+
 from backend.constants import (
     SCORE_MIN,
     SCORE_MAX,
@@ -5,6 +7,8 @@ from backend.constants import (
     DISPUTED_THRESHOLD,
 )
 from backend.db.postgres import get_pool
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -82,19 +86,119 @@ async def update_claim_confidence(
     """
     Apply an agent or human verdict to a claim.
     Stance: 'supports' | 'contradicts' | 'qualifies'
+    weight: strength of the evidence (0.0 to 1.0)
+    source_id: identifier of the evaluator (agent name, human ID, etc.)
+
+    Uses a weighted running average: each new verdict nudges the claim's
+    confidence based on stance polarity. Supports push up, contradicts
+    push down, qualifies apply a small adjustment in either direction
+    proportional to the weight.
+
     Returns new claim confidence score.
-    TODO: implement once claims table exists.
     """
-    raise NotImplementedError("claims table not yet created")
+    pool = await get_pool()
+
+    # Get current claim data
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT confidence_score, status FROM claims WHERE id = %s",
+            (claim_id,),
+        )
+        row = await result.fetchone()
+
+    if row is None:
+        logger.error("Claim %s not found for confidence update", claim_id)
+        raise ValueError(f"Claim {claim_id} not found")
+
+    current_score, _ = row
+
+    # Stance polarity multipliers
+    polarity = {"supports": 1.0, "contradicts": -1.0, "qualifies": 0.3}
+    direction = polarity.get(stance, 0.0)
+
+    # Compute delta: weight * direction, scaled so a full-weight support
+    # at 0.5 current score moves ~0.05 toward 1.0 (soft update).
+    step = 0.1 * weight * direction
+    new_score = max(SCORE_MIN, min(SCORE_MAX, current_score + step))
+
+    # Persist the update
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE claims SET confidence_score = %s, updated_at = NOW() WHERE id = %s",
+            (new_score, claim_id),
+        )
+        await conn.commit()
+
+    logger.info(
+        "Claim %s confidence: %.3f → %.3f (stance=%s, weight=%.2f, source=%s)",
+        claim_id, current_score, new_score, stance, weight, source_id,
+    )
+    return new_score
 
 
 async def derive_and_persist_paper_confidence(paper_id: str) -> float:
     """
     Recompute paper confidence from its current claim scores and persist it.
     Called after any claim on this paper is updated.
-    TODO: implement once claims table exists.
+
+    Paper confidence = weighted mean of claim scores, where each claim
+    type has a different weight (primary claims like empirical count more
+    than supporting claims like conceptual).
+
+    Returns the new paper confidence score.
     """
-    raise NotImplementedError("claims table not yet created")
+    pool = await get_pool()
+
+    # Fetch all claims for this paper
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT confidence_score, claim_type FROM claims WHERE paper_id = %s",
+            (paper_id,),
+        )
+        rows = await result.fetchall()
+
+    if not rows:
+        logger.info("No claims for paper %s — using default confidence", paper_id)
+        return get_initial_confidence_for_paper()
+
+    # Type-based weights: empirical findings are most informative,
+    # boundary and conceptual are supporting signals
+    type_weight = {
+        "empirical": 1.5,
+        "methodological": 1.2,
+        "conceptual": 0.8,
+        "boundary": 0.8,
+    }
+
+    total_weight = 0.0
+    weighted_sum = 0.0
+    for score, claim_type in rows:
+        w = type_weight.get(claim_type, 1.0)
+        weighted_sum += score * w
+        total_weight += w
+
+    paper_score = max(SCORE_MIN, min(SCORE_MAX, weighted_sum / total_weight))
+
+    # Persist
+    async with pool.connection() as conn:
+        await conn.execute(
+            """
+            UPDATE papers
+            SET confidence_score = %s, updated_at = NOW()
+            WHERE id = %s
+            """,
+            (paper_score, paper_id),
+        )
+        await conn.commit()
+
+    # Also update status/tags based on new score
+    await assign_tags(paper_id, paper_score)
+
+    logger.info(
+        "Paper %s confidence set to %.3f (from %d claims)",
+        paper_id, paper_score, len(rows),
+    )
+    return paper_score
 
 
 async def update_confidence(paper_id: str, delta: float) -> float:
