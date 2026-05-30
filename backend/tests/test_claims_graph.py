@@ -1,77 +1,85 @@
-import pytest
-from unittest.mock import AsyncMock, MagicMock
-from backend.db.claims_graph import add_claim_to_graph, STANCE_TO_RELATION
+from unittest.mock import MagicMock
+from backend.db.claims_graph import add_claim_node, add_stance_edge, STANCE_TO_RELATION
 
 
 def test_stance_to_relation_map():
-    """All valid stances have an uppercase relation name."""
-    assert "supports" in STANCE_TO_RELATION
-    assert "contradicts" in STANCE_TO_RELATION
-    assert "qualifies" in STANCE_TO_RELATION
+    assert STANCE_TO_RELATION["supports"] == "SUPPORTS"
+    assert STANCE_TO_RELATION["contradicts"] == "CONTRADICTS"
+    assert STANCE_TO_RELATION["supersedes"] == "SUPERSEDES"
+    # equivalence is a merge, not an edge; QUALIFIES is dropped
+    assert "equivalent" not in STANCE_TO_RELATION
+    assert "qualifies" not in STANCE_TO_RELATION
     for v in STANCE_TO_RELATION.values():
         assert v == v.upper()
 
 
-@pytest.mark.asyncio
-async def test_add_claim_calls_add_triplet():
-    """add_claim_to_graph calls graphiti.add_triplet with correct node types."""
-    mock_graphiti = MagicMock()
-    mock_result = MagicMock()
-    mock_result.entity_edges = []
-    mock_graphiti.add_triplet = AsyncMock(return_value=mock_result)
+def _mock_graphiti():
+    g = MagicMock()
+    g.embedder = MagicMock()
+    g.driver = MagicMock()
+    return g
 
-    await add_claim_to_graph(
-        graphiti=mock_graphiti,
-        paper_id="paper-123",
-        paper_title="Test Paper",
-        claim_text="Self-attention scales quadratically with sequence length",
+
+async def test_add_claim_node_saves_node_with_embedding(monkeypatch):
+    g = _mock_graphiti()
+    saved = {}
+
+    async def fake_gen(self, embedder):
+        saved["embedded"] = True
+
+    async def fake_save(self, driver):
+        saved["uuid"] = str(self.uuid)
+        saved["labels"] = self.labels
+        saved["attrs"] = self.attributes
+
+    monkeypatch.setattr(
+        "backend.db.claims_graph.EntityNode.generate_name_embedding", fake_gen
+    )
+    monkeypatch.setattr("backend.db.claims_graph.EntityNode.save", fake_save)
+
+    uuid = await add_claim_node(
+        graphiti=g,
+        claim_text="Self-attention scales quadratically",
         claim_type="empirical",
-        stance="supports",
+        claim_id="claim-1",
+        confidence=0.3,
     )
-
-    assert mock_graphiti.add_triplet.called
-    call_args = mock_graphiti.add_triplet.call_args
-    source_node, edge, target_node = call_args.args
-
-    assert "paper-123" in source_node.name or "Test Paper" in source_node.name
-    assert edge.name == "SUPPORTS"
-    assert "Self-attention" in target_node.name
-    assert "Claim" in target_node.labels
-    assert "empirical" in target_node.labels
+    assert uuid == saved["uuid"]
+    assert saved["embedded"] is True
+    assert "Claim" in saved["labels"] and "empirical" in saved["labels"]
+    assert saved["attrs"]["claim_id"] == "claim-1"
 
 
-@pytest.mark.asyncio
-async def test_contradicts_stance_creates_correct_edge():
-    mock_graphiti = MagicMock()
-    mock_result = MagicMock()
-    mock_result.entity_edges = []
-    mock_graphiti.add_triplet = AsyncMock(return_value=mock_result)
+async def test_add_claim_node_returns_none_on_failure(monkeypatch):
+    g = _mock_graphiti()
 
-    await add_claim_to_graph(
-        graphiti=mock_graphiti,
-        paper_id="paper-456",
-        paper_title="Counter Paper",
-        claim_text="Transformers generalize compositionally",
-        claim_type="conceptual",
-        stance="contradicts",
+    async def boom(self, embedder):
+        raise RuntimeError("embed down")
+
+    monkeypatch.setattr(
+        "backend.db.claims_graph.EntityNode.generate_name_embedding", boom
     )
-
-    _, edge, _ = mock_graphiti.add_triplet.call_args.args
-    assert edge.name == "CONTRADICTS"
-
-
-@pytest.mark.asyncio
-async def test_returns_none_on_graphiti_failure():
-    """Returns None gracefully if add_triplet raises."""
-    mock_graphiti = MagicMock()
-    mock_graphiti.add_triplet = AsyncMock(side_effect=Exception("Neo4j down"))
-
-    result = await add_claim_to_graph(
-        graphiti=mock_graphiti,
-        paper_id="paper-789",
-        paper_title="Test",
-        claim_text="Some claim",
-        claim_type="conceptual",
-        stance="supports",
+    uuid = await add_claim_node(
+        graphiti=g,
+        claim_text="x",
+        claim_type="empirical",
+        claim_id="c",
+        confidence=0.3,
     )
-    assert result is None
+    assert uuid is None
+
+
+async def test_add_stance_edge_contradicts(monkeypatch):
+    g = _mock_graphiti()
+    captured = {}
+
+    async def fake_save(self, driver):
+        captured["name"] = self.name
+        captured["src"] = self.source_node_uuid
+        captured["tgt"] = self.target_node_uuid
+
+    monkeypatch.setattr("backend.db.claims_graph.EntityEdge.save", fake_save)
+    ok = await add_stance_edge(g, "uuid-a", "uuid-b", "contradicts")
+    assert ok is True
+    assert captured["name"] == "CONTRADICTS"
+    assert captured["src"] == "uuid-a" and captured["tgt"] == "uuid-b"

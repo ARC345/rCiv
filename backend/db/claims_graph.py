@@ -6,65 +6,71 @@ from graphiti_core.nodes import EntityNode
 
 logger = logging.getLogger(__name__)
 
+# Equivalence is handled by MERGING (no edge). QUALIFIES is intentionally absent.
 STANCE_TO_RELATION = {
     "supports": "SUPPORTS",
     "contradicts": "CONTRADICTS",
-    "qualifies": "QUALIFIES",
+    "supersedes": "SUPERSEDES",
+    "cites": "CITES",
 }
 
+GROUP_ID = "claims"
 
-async def add_claim_to_graph(
-    graphiti,
-    paper_id: str,
-    paper_title: str,
-    claim_text: str,
-    claim_type: str,
-    stance: str,
+
+async def add_claim_node(
+    graphiti, claim_text, claim_type, claim_id, confidence
 ) -> str | None:
-    """
-    Add a claim proposition node and a stance edge from the paper to the graph.
-
-    Returns the claim node UUID, or None if the operation failed.
-
-    Graphiti's add_triplet handles:
-    - name_embedding-based entity deduplication (same proposition → merged node)
-    - fact_embedding on the edge for semantic search
-    - Temporal edge management
-    """
-    relation = STANCE_TO_RELATION.get(stance, "SUPPORTS")
+    """Create ONE canonical claim node. No add_triplet / no embedding dedup — identity is
+    resolved by the worker before this is ever called. Returns node UUID or None."""
     now = datetime.now(timezone.utc)
-
-    source_node = EntityNode(
-        name=f"{paper_title} (paper:{paper_id})",
-        labels=["Paper"],
-        summary=f"Research paper: {paper_title}",
-        attributes={"paper_id": paper_id},
-        created_at=now,
-        group_id="papers",
-    )
-
-    target_node = EntityNode(
+    node = EntityNode(
         name=claim_text,
         labels=["Claim", claim_type],
         summary=claim_text,
-        attributes={"claim_type": claim_type},
+        attributes={
+            "claim_id": str(claim_id),
+            "claim_type": claim_type,
+            "confidence": confidence,
+        },
+        group_id=GROUP_ID,
         created_at=now,
-        group_id="claims",
     )
+    try:
+        await node.generate_name_embedding(graphiti.embedder)
+        await node.save(graphiti.driver)
+        return str(node.uuid)
+    except Exception as e:
+        logger.error("add_claim_node failed for claim %s: %s", claim_id, e)
+        return None
 
+
+async def add_stance_edge(
+    graphiti, source_claim_uuid, target_claim_uuid, stance
+) -> bool:
+    """Directed edge between two existing claim NODES. `stance` in {supports, contradicts, supersedes}."""
+    relation = STANCE_TO_RELATION.get(stance)
+    if relation is None:
+        logger.warning("No edge relation for stance %r — skipping", stance)
+        return False
+    now = datetime.now(timezone.utc)
     edge = EntityEdge(
         name=relation,
-        fact=f'Paper "{paper_title}" {relation.lower()} the claim: {claim_text}',
-        source_node_uuid=source_node.uuid,
-        target_node_uuid=target_node.uuid,
+        fact=f"{source_claim_uuid} {relation.lower()} {target_claim_uuid}",
+        source_node_uuid=source_claim_uuid,
+        target_node_uuid=target_claim_uuid,
+        group_id=GROUP_ID,
         created_at=now,
-        group_id="claims",
-        attributes={"paper_id": paper_id, "stance": stance, "claim_type": claim_type},
+        attributes={"stance": stance},
     )
-
     try:
-        await graphiti.add_triplet(source_node, edge, target_node)
-        return target_node.uuid
+        await edge.save(graphiti.driver)
+        return True
     except Exception as e:
-        logger.error("Failed to add claim triplet for paper %s: %s", paper_id, e)
-        return None
+        logger.error(
+            "add_stance_edge %s %s→%s failed: %s",
+            relation,
+            source_claim_uuid,
+            target_claim_uuid,
+            e,
+        )
+        return False
