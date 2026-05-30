@@ -6,7 +6,6 @@ from backend.constants import (
     VERIFIED_THRESHOLD,
     DISPUTED_THRESHOLD,
 )
-from backend.db.postgres import get_pool
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +95,8 @@ async def update_claim_confidence(
 
     Returns new claim confidence score.
     """
+    from backend.db.postgres import get_pool
+
     pool = await get_pool()
 
     # Get current claim data
@@ -130,7 +131,7 @@ async def update_claim_confidence(
         await conn.commit()
 
     logger.info(
-        "Claim %s confidence: %.3f → %.3f (stance=%s, weight=%.2f, source=%s)",
+        "Claim %s confidence: %.3f -> %.3f (stance=%s, weight=%.2f, source=%s)",
         claim_id, current_score, new_score, stance, weight, source_id,
     )
     return new_score
@@ -147,6 +148,8 @@ async def derive_and_persist_paper_confidence(paper_id: str) -> float:
 
     Returns the new paper confidence score.
     """
+    from backend.db.postgres import get_pool
+
     pool = await get_pool()
 
     # Fetch all claims for this paper
@@ -203,6 +206,8 @@ async def derive_and_persist_paper_confidence(paper_id: str) -> float:
 
 async def update_confidence(paper_id: str, delta: float) -> float:
     """Apply delta to confidence_score, clamped to [0, 1]. Returns new score."""
+    from backend.db.postgres import get_pool
+
     pool = await get_pool()
     async with pool.connection() as conn:
         result = await conn.execute(
@@ -226,6 +231,8 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
     they hold only non-status epistemic labels (court-ruled, conflicting, etc.).
     Returns (status, metadata tags list).
     """
+    from backend.db.postgres import get_pool
+
     if score >= VERIFIED_THRESHOLD:
         status = "verified"
     elif score <= DISPUTED_THRESHOLD:
@@ -252,6 +259,8 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
 
 async def add_tag(paper_id: str, tag: str) -> None:
     """Add a tag to a paper if not already present."""
+    from backend.db.postgres import get_pool
+
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(
@@ -268,6 +277,8 @@ async def add_tag(paper_id: str, tag: str) -> None:
 
 async def remove_tag(paper_id: str, tag: str) -> None:
     """Remove a tag from a paper."""
+    from backend.db.postgres import get_pool
+
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.execute(

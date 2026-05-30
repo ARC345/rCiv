@@ -1,16 +1,21 @@
-import psycopg_pool
+import logging
+
 from backend.config import settings
 
-_pool: psycopg_pool.AsyncConnectionPool | None = None
+logger = logging.getLogger(__name__)
+
+_pool = None
 
 
 async def init_pool():
     global _pool
+    import psycopg_pool
+
     _pool = psycopg_pool.AsyncConnectionPool(settings.postgres_dsn, open=False)
     await _pool.open()
 
 
-async def get_pool() -> psycopg_pool.AsyncConnectionPool:
+async def get_pool():
     if _pool is None:
         await init_pool()
     return _pool

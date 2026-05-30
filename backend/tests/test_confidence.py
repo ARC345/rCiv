@@ -105,16 +105,23 @@ def _make_pool_mock(**execute_returns):
     """
     Build a mock pool that returns given values per execute call.
 
-    Pass keyword pairs like: call_1=(some_row,), call_2=(other_row,)
-    where each value is what fetchone() returns.
+    Pass keyword pairs like: return_values=[(some_row,), ...]
+    where each entry is what fetchone() returns for consecutive execute calls.
     """
     conn = AsyncMock()
-    execute_results = []
+    results = []
     for retval in execute_returns.get("return_values", []):
         result_mock = AsyncMock()
         result_mock.fetchone = AsyncMock(return_value=retval)
-        execute_results.append(result_mock)
-    conn.execute = AsyncMock(side_effect=execute_results)
+        results.append(result_mock)
+
+    async def execute_side_effect(*args, **kwargs):
+        if results:
+            return results.pop(0)
+        # Default empty result for extra execute calls (UPDATE, etc.)
+        return AsyncMock()
+
+    conn.execute = execute_side_effect
     cm = AsyncMock()
     cm.__aenter__ = AsyncMock(return_value=conn)
     cm.__aexit__ = AsyncMock(return_value=False)
@@ -131,7 +138,7 @@ async def test_update_claim_confidence_support():
     pool = _make_pool_mock(
         return_values=[(0.3, "preliminary")]
     )
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         new_score = await update_claim_confidence(
             claim_id="c1", stance="supports", weight=1.0, source_id="agent-a"
         )
@@ -147,7 +154,7 @@ async def test_update_claim_confidence_contradict():
     pool = _make_pool_mock(
         return_values=[(0.7, "preliminary")]
     )
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         new_score = await update_claim_confidence(
             claim_id="c1", stance="contradicts", weight=1.0, source_id="agent-b"
         )
@@ -163,7 +170,7 @@ async def test_update_claim_confidence_qualify():
     pool = _make_pool_mock(
         return_values=[(0.5, "preliminary")]
     )
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         new_score = await update_claim_confidence(
             claim_id="c1", stance="qualifies", weight=1.0, source_id="agent-c"
         )
@@ -179,7 +186,7 @@ async def test_update_claim_confidence_unknown_claim():
     pool = _make_pool_mock(
         return_values=[None]
     )
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         with pytest.raises(ValueError, match="not found"):
             await update_claim_confidence(
                 claim_id="nonexistent", stance="supports", weight=0.5, source_id="test"
@@ -194,7 +201,7 @@ async def test_update_claim_confidence_small_weight():
     pool = _make_pool_mock(
         return_values=[(0.5, "preliminary")]
     )
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         new_score = await update_claim_confidence(
             claim_id="c1", stance="supports", weight=0.1, source_id="agent-d"
         )
@@ -233,7 +240,7 @@ async def test_derive_paper_confidence_from_claims():
     pool = AsyncMock()
     pool.connection = MagicMock(return_value=cm)
 
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         score = await derive_and_persist_paper_confidence("paper-1")
 
     assert score == pytest.approx(0.626, abs=0.01)
@@ -256,7 +263,7 @@ async def test_derive_paper_confidence_no_claims():
     pool = AsyncMock()
     pool.connection = MagicMock(return_value=cm)
 
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         score = await derive_and_persist_paper_confidence("paper-empty")
 
     assert score == 0.5  # initial default
@@ -284,7 +291,7 @@ async def test_derive_paper_confidence_updates_status():
     pool = AsyncMock()
     pool.connection = MagicMock(return_value=cm)
 
-    with patch("backend.scoring.confidence.get_pool", return_value=pool):
+    with patch("backend.db.postgres.get_pool", return_value=pool):
         score = await derive_and_persist_paper_confidence("paper-2")
 
     assert score == pytest.approx(0.99, abs=0.01)
