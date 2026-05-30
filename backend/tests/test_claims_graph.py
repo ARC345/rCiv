@@ -83,3 +83,28 @@ async def test_add_stance_edge_contradicts(monkeypatch):
     assert ok is True
     assert captured["name"] == "CONTRADICTS"
     assert captured["src"] == "uuid-a" and captured["tgt"] == "uuid-b"
+
+
+async def test_add_stance_edge_unknown_stance_returns_false(monkeypatch):
+    g = _mock_graphiti()
+    called = {"saved": False}
+
+    async def fake_save(self, driver):
+        called["saved"] = True
+
+    monkeypatch.setattr("backend.db.claims_graph.EntityEdge.save", fake_save)
+    # equivalence is a merge, not an edge — must not produce an edge
+    ok = await add_stance_edge(g, "uuid-a", "uuid-b", "equivalent")
+    assert ok is False
+    assert called["saved"] is False
+
+
+async def test_add_stance_edge_returns_false_on_save_error(monkeypatch):
+    g = _mock_graphiti()
+
+    async def boom(self, driver):
+        raise RuntimeError("neo4j down")
+
+    monkeypatch.setattr("backend.db.claims_graph.EntityEdge.save", boom)
+    ok = await add_stance_edge(g, "uuid-a", "uuid-b", "supports")
+    assert ok is False

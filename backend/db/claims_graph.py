@@ -6,7 +6,10 @@ from graphiti_core.nodes import EntityNode
 
 logger = logging.getLogger(__name__)
 
-# Equivalence is handled by MERGING (no edge). QUALIFIES is intentionally absent.
+# Stance verdicts that materialize as a directed edge between two claim nodes.
+# Equivalence is handled by MERGING (no edge); QUALIFIES is intentionally absent.
+# `cites` is a provenance relation (claim references another claim), kept here so
+# the worker can record it through the same edge path.
 STANCE_TO_RELATION = {
     "supports": "SUPPORTS",
     "contradicts": "CONTRADICTS",
@@ -47,7 +50,12 @@ async def add_claim_node(
 async def add_stance_edge(
     graphiti, source_claim_uuid, target_claim_uuid, stance
 ) -> bool:
-    """Directed edge between two existing claim NODES. `stance` in {supports, contradicts, supersedes}."""
+    """Directed edge between two existing claim NODES. `stance` in STANCE_TO_RELATION.
+
+    Precondition: both UUIDs name nodes the caller (the resolve worker) has already
+    created/confirmed. Returns True when the save call succeeds — not a guarantee the
+    edge was materialized (Graphiti MERGEs after matching both endpoints), so callers
+    must uphold the precondition. Returns False for an unknown stance or a save error."""
     relation = STANCE_TO_RELATION.get(stance)
     if relation is None:
         logger.warning("No edge relation for stance %r — skipping", stance)
