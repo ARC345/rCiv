@@ -2,6 +2,7 @@ import logging
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
+from backend.constants import CLAIMS_DEFAULT_LIMIT
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
 
@@ -164,11 +165,9 @@ async def list_claims(
     status: Optional[str] = Query(None),
     min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
     max_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(CLAIMS_DEFAULT_LIMIT, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
-    from backend.constants import CLAIMS_DEFAULT_LIMIT  # noqa: F401
-
     filters, params = [], []
     if status:
         filters.append("c.status = %s")
