@@ -141,3 +141,26 @@ async def test_delete_not_allowed_405():
     async with client() as c:
         r = await c.delete("/claims/00000000-0000-0000-0000-000000000000")
     assert r.status_code == 405
+
+
+async def test_challenge_returns_job_id():
+    async with client() as c:
+        created = await c.post(
+            "/claims",
+            json={
+                **BASE,
+                "source_url": "https://arxiv.org/abs/t5-ch",
+                "text": "Unique t5 challenge claim",
+            },
+        )
+        cid = created.json()["id"]
+        r = await c.post(f"/claims/{cid}/challenge")
+    assert r.status_code == 200
+    assert "job_id" in r.json()
+    assert r.json()["claim_id"] == cid
+
+
+async def test_challenge_404():
+    async with client() as c:
+        r = await c.post("/claims/00000000-0000-0000-0000-000000000000/challenge")
+    assert r.status_code == 404

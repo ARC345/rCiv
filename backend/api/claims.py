@@ -270,3 +270,66 @@ async def get_claim(claim_id: str):
 
     base = _row_to_claim(row).model_dump()
     return ClaimDetail(**base, sources=sources, merged_from=merged_from)
+
+
+class ChallengeResponse(BaseModel):
+    job_id: str
+    claim_id: str  # canonical id actually re-enqueued
+    requested_id: str  # the id the caller passed
+
+
+@router.post("/{claim_id}/challenge", response_model=ChallengeResponse)
+async def challenge_claim(claim_id: str):
+    # TODO: auth — contributor role required
+    try:
+        pool = await get_pool()
+        async with pool.connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT status FROM claims WHERE id = %s", (claim_id,)
+                )
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "Claim not found")
+
+            target = claim_id
+            if row[0] == "merged":  # follow merged_into to the live canonical
+                m = await (
+                    await conn.execute(
+                        "SELECT into_claim_id FROM claim_merges WHERE from_claim_id = %s "
+                        "ORDER BY created_at DESC LIMIT 1",
+                        (claim_id,),
+                    )
+                ).fetchone()
+                if m:
+                    target = str(m[0])
+
+            job = await (
+                await conn.execute(
+                    "INSERT INTO jobs (claim_id, job_type, description) VALUES (%s, 'resolve', %s) RETURNING id",
+                    (target, f"challenge re-resolve for {target}"),
+                )
+            ).fetchone()
+            await conn.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("challenge_claim %s failed: %s", claim_id, e)
+        raise HTTPException(500, "Failed to enqueue challenge")
+
+    try:
+        from backend.events import emit
+
+        await emit(
+            "claim.challenged",
+            {
+                "claim_id": str(target),
+                "requested_id": claim_id,
+                "job_id": str(job[0]),
+            },
+        )
+    except Exception:
+        pass
+    return ChallengeResponse(
+        job_id=str(job[0]), claim_id=str(target), requested_id=claim_id
+    )
