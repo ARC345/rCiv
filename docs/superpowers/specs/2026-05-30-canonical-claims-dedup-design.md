@@ -49,7 +49,8 @@ CREATE TABLE claims (
     tags               TEXT[] NOT NULL DEFAULT '{preliminary}',
     status             TEXT NOT NULL DEFAULT 'pending'
                            CHECK (status IN ('pending', 'resolved', 'merged')),
-    graphiti_node_uuid TEXT,
+    graphiti_node_uuid TEXT,         -- NULL ⇔ not yet resolved; the worker's node-existence check
+
     created_at         TIMESTAMPTZ DEFAULT NOW(),
     updated_at         TIMESTAMPTZ DEFAULT NOW()
 );
@@ -165,6 +166,9 @@ if equiv:
         (ON CONFLICT (claim_id, source_id) DO NOTHING — source already backs canonical)
     INSERT claim_merges (from=claim_id, into=equiv.claim_id, score, verdict, model)
     UPDATE claims SET status='merged' WHERE id = claim_id   # tombstone, not delete
+        # ^ the re-point, claim_merges INSERT, and status UPDATE run in ONE transaction:
+        #   a crash between them could leave a pending claim whose only source row
+        #   already points elsewhere, which a re-run of resolve would mishandle.
     # M1: confidence is NOT recomputed here — update_claim_confidence() raises
     # NotImplementedError (see Confidence). Reweighting hooks in at beta. No-op for M1.
     emit claim.merged {from: claim_id, into: equiv.claim_id, source_id, score, verdict}
@@ -294,6 +298,7 @@ The rest of the 2026-05-23 spec (sources table, removed paper endpoints/agents/e
 |------|------|
 | Source-weighted confidence formula | Beta |
 | Un-merge API endpoint (data + reversibility ship in M1) | Post-M1 |
+| Un-merge corner case: if the original merge hit `ON CONFLICT DO NOTHING` (source already backed the canonical), there is no `claim_sources` row to move back, so the original cannot be fully reconstructed | Note for beta un-merge work |
 | Transitive merge (new claim equivalent to two existing canonicals) — M1 merges into the highest-similarity one and flags nothing | Post-M1 |
 | Admin-only write on constitutional claims | M3 (auth) |
 | Source nodes in Graphiti | M2 |
