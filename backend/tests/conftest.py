@@ -36,3 +36,10 @@ async def db_conn(db_setup):
     pool = await get_pool()
     async with pool.connection() as conn:
         yield conn
+
+
+@pytest.fixture
+async def db_available(db_setup):
+    """Skip the test cleanly when PostgreSQL is unavailable."""
+    if _db_error:
+        pytest.skip(f"DB unavailable: {_db_error}")

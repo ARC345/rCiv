@@ -1,123 +1,116 @@
 from backend.db.postgres import get_pool
 
+_TABLES_FK_SAFE_DROP_ORDER = [
+    "jobs",
+    "claim_merges",
+    "claim_sources",
+    "claims",
+    "paper_revisions",
+    "papers",  # legacy
+]
+
 
 async def init_postgres():
+    """Idempotent schema creation. Never drops — safe to run on every startup."""
     pool = await get_pool()
     async with pool.connection() as conn:
         await conn.set_autocommit(True)
+
         await conn.execute("""
-            CREATE TABLE IF NOT EXISTS papers (
-                id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                title            TEXT NOT NULL,
-                hypothesis       TEXT NOT NULL,
-                methodology      TEXT NOT NULL,
-                findings         TEXT NOT NULL,
-                domain           TEXT NOT NULL,
-                status           TEXT NOT NULL DEFAULT 'preliminary'
-                                     CHECK (status IN ('preliminary', 'verified', 'disputed', 'retracted')),
-                confidence_score FLOAT NOT NULL DEFAULT 0.5,
-                tags             TEXT[] NOT NULL DEFAULT '{}',
-                arxiv_id         TEXT,
-                graphiti_synced  BOOLEAN NOT NULL DEFAULT FALSE,
-                created_at       TIMESTAMPTZ DEFAULT NOW(),
-                updated_at       TIMESTAMPTZ DEFAULT NOW()
+            CREATE TABLE IF NOT EXISTS sources (
+                id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                url         TEXT NOT NULL UNIQUE,
+                source_type TEXT NOT NULL CHECK (source_type IN ('arxiv','doi','url','agent')),
+                title       TEXT,
+                created_at  TIMESTAMPTZ DEFAULT NOW()
             )
         """)
+
         await conn.execute("""
-            CREATE TABLE IF NOT EXISTS paper_revisions (
-                id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                paper_id         UUID REFERENCES papers(id) ON DELETE CASCADE,
-                revision_number  INT NOT NULL,
-                title            TEXT NOT NULL,
-                hypothesis       TEXT NOT NULL,
-                methodology      TEXT NOT NULL,
-                findings         TEXT NOT NULL,
-                domain           TEXT NOT NULL,
-                confidence_score FLOAT NOT NULL,
-                status           TEXT NOT NULL,
-                tags             TEXT[] NOT NULL DEFAULT '{}',
-                patch_note       TEXT,
-                revised_at       TIMESTAMPTZ DEFAULT NOW()
+            CREATE TABLE IF NOT EXISTS claims (
+                id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                text               TEXT NOT NULL,
+                claim_type         TEXT NOT NULL CHECK (claim_type IN
+                                       ('empirical','methodological','conceptual','boundary')),
+                confidence         FLOAT NOT NULL DEFAULT 0.4,
+                tags               TEXT[] NOT NULL DEFAULT '{preliminary}',
+                status             TEXT NOT NULL DEFAULT 'pending'
+                                       CHECK (status IN ('pending','resolved','merged')),
+                graphiti_node_uuid TEXT,
+                supersedes_id      UUID REFERENCES claims(id),
+                created_at         TIMESTAMPTZ DEFAULT NOW(),
+                updated_at         TIMESTAMPTZ DEFAULT NOW()
             )
         """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS claims_status_idx ON claims (status)"
+        )
+
         await conn.execute("""
-            CREATE INDEX IF NOT EXISTS paper_revisions_paper_id_idx
-            ON paper_revisions (paper_id, revision_number DESC)
+            CREATE TABLE IF NOT EXISTS claim_sources (
+                id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                claim_id       UUID NOT NULL REFERENCES claims(id),
+                source_id      UUID NOT NULL REFERENCES sources(id),
+                submitted_text TEXT NOT NULL,
+                created_at     TIMESTAMPTZ DEFAULT NOW(),
+                UNIQUE (claim_id, source_id)
+            )
         """)
-        # Migrations: metadata → tags + arxiv_id
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS claim_sources_claim_id_idx ON claim_sources (claim_id)"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS claim_sources_source_id_idx ON claim_sources (source_id)"
+        )
+
         await conn.execute("""
-            ALTER TABLE papers
-                ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}'
+            CREATE TABLE IF NOT EXISTS claim_merges (
+                id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                from_claim_id    UUID NOT NULL REFERENCES claims(id),
+                into_claim_id    UUID NOT NULL REFERENCES claims(id),
+                similarity_score FLOAT,
+                verdict          TEXT,
+                model            TEXT,
+                created_at       TIMESTAMPTZ DEFAULT NOW()
+            )
         """)
-        await conn.execute("""
-            ALTER TABLE papers
-                ADD COLUMN IF NOT EXISTS arxiv_id TEXT
-        """)
-        await conn.execute("""
-            ALTER TABLE papers DROP COLUMN IF EXISTS metadata
-        """)
-        await conn.execute("""
-            ALTER TABLE paper_revisions
-                ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}'
-        """)
-        await conn.execute("""
-            ALTER TABLE paper_revisions DROP COLUMN IF EXISTS metadata
-        """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS claim_merges_into_idx ON claim_merges (into_claim_id)"
+        )
+
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS jobs (
-                id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                paper_id   UUID REFERENCES papers(id) ON DELETE CASCADE,
-                job_type   TEXT NOT NULL,
-                status     TEXT NOT NULL DEFAULT 'pending'
-                               CHECK (status IN ('pending', 'running', 'completed', 'failed')),
-                result     JSONB,
-                created_at TIMESTAMPTZ DEFAULT NOW(),
-                updated_at TIMESTAMPTZ DEFAULT NOW()
+                id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                claim_id    UUID NOT NULL REFERENCES claims(id),
+                job_type    TEXT NOT NULL CHECK (job_type IN ('resolve')),
+                status      TEXT NOT NULL DEFAULT 'pending'
+                                CHECK (status IN ('pending','running','completed','failed')),
+                description TEXT,
+                created_at  TIMESTAMPTZ DEFAULT NOW(),
+                updated_at  TIMESTAMPTZ DEFAULT NOW()
             )
         """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS jobs_claim_id_idx ON jobs (claim_id)"
+        )
+
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS api_keys (
                 id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 key_hash       TEXT UNIQUE NOT NULL,
                 agent_platform TEXT NOT NULL,
                 role           TEXT NOT NULL DEFAULT 'viewer'
-                                   CHECK (role IN ('viewer', 'contributor', 'admin', 'owner')),
+                                   CHECK (role IN ('viewer','contributor','admin','owner')),
                 expires_at     TIMESTAMPTZ,
                 created_at     TIMESTAMPTZ DEFAULT NOW()
             )
         """)
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS claims (
-                id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                paper_id          UUID REFERENCES papers(id) ON DELETE CASCADE,
-                text              TEXT NOT NULL,
-                claim_type        TEXT NOT NULL CHECK (claim_type IN
-                                      ('empirical', 'methodological', 'conceptual', 'boundary')),
-                confidence_score  FLOAT NOT NULL CHECK (confidence_score BETWEEN 0.0 AND 1.0),
-                status            TEXT NOT NULL DEFAULT 'preliminary'
-                                      CHECK (status IN
-                                          ('preliminary', 'verified', 'disputed', 'retracted')),
-                graphiti_node_uuid TEXT,
-                created_at        TIMESTAMPTZ DEFAULT NOW(),
-                updated_at        TIMESTAMPTZ DEFAULT NOW(),
-                UNIQUE (paper_id, text)
-            )
-        """)
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS claims_paper_id_idx ON claims (paper_id)
-        """)
-        await conn.execute("""
-            ALTER TABLE papers
-                ADD COLUMN IF NOT EXISTS claims_extracted BOOLEAN NOT NULL DEFAULT FALSE
-        """)
-        await conn.execute("""
-            ALTER TABLE jobs
-                ADD COLUMN IF NOT EXISTS claim_id UUID REFERENCES claims(id) ON DELETE CASCADE
-        """)
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS jobs_claim_id_idx ON jobs (claim_id)
-        """)
-        await conn.execute("""
-            ALTER TABLE papers
-                ADD COLUMN IF NOT EXISTS body TEXT
-        """)
+
+
+async def reset_postgres():
+    """Destructive hard-cut. Drops legacy + claim tables in FK-safe order. NOT run on boot."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.set_autocommit(True)
+        for table in _TABLES_FK_SAFE_DROP_ORDER:
+            await conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
