@@ -1118,3 +1118,580 @@ git commit -m "feat(M1): GET /sources/{id} — claim_count via claim_sources"
 ```
 
 ---
+
+## Chunk 3: Resolution Engine — Confidence Stub, Stance Agent, Worker
+
+### Task 7: Confidence Scoring Stubs
+
+**Files:**
+- Rewrite: `backend/scoring/confidence.py`
+- Rewrite: `backend/tests/test_scoring.py`
+
+- [ ] **Step 1: Write the failing tests** — replace `backend/tests/test_scoring.py`:
+
+```python
+import asyncio
+import pytest
+from backend.scoring.confidence import get_initial_confidence_for_claim, update_claim_confidence
+
+
+@pytest.mark.parametrize("ctype,expected", [
+    ("empirical", 0.3), ("methodological", 0.4), ("conceptual", 0.5),
+    ("boundary", 0.4), ("unknown", 0.4),
+])
+def test_initial_confidence(ctype, expected):
+    assert get_initial_confidence_for_claim(ctype) == pytest.approx(expected)
+
+
+def test_update_raises_not_implemented():
+    with pytest.raises(NotImplementedError):
+        asyncio.run(update_claim_confidence("claim-id", "supports", 1.0, "source-id"))
+```
+
+- [ ] **Step 2: Run to confirm failure** — `pixi run pytest backend/tests/test_scoring.py -v`.
+
+- [ ] **Step 3: Rewrite `backend/scoring/confidence.py`:**
+
+```python
+def get_initial_confidence_for_claim(claim_type: str) -> float:
+    """Initial confidence by claim type. Empirical starts lower (needs evidence).
+    TODO (beta): calibrate from real data; factor in api_keys.role trust tier."""
+    return {"empirical": 0.3, "methodological": 0.4, "conceptual": 0.5, "boundary": 0.4}.get(
+        claim_type, 0.4
+    )
+
+
+async def update_claim_confidence(claim_id: str, stance: str, weight: float, source_id: str) -> float:
+    """Apply a stance verdict to a claim's confidence.
+
+    Tag thresholds (reference): verified >= 0.85, preliminary 0.31-0.84, disputed <= 0.30.
+    TODO (beta): source-diversity weighted model.
+      - more independent sources -> higher confidence (corroboration)
+      - same source again -> 0.5x weight (no self-corroboration)
+      - aggregate: clamp((supports_w - contradicts_w + 1.0) / 2.0, 0, 1)
+    The M1 merge path does NOT call this (it would crash) — reweighting hooks in here at beta.
+    """
+    raise NotImplementedError(
+        "Confidence scoring not implemented — scheduled for beta. "
+        "See docs/superpowers/specs/2026-05-30-canonical-claims-dedup-design.md"
+    )
+```
+
+- [ ] **Step 4: Run tests** — `pixi run pytest backend/tests/test_scoring.py -v`. Expected: 6 PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/scoring/confidence.py backend/tests/test_scoring.py
+git commit -m "feat(M1): confidence stubs — per-type initial, update_claim_confidence raises NotImplementedError"
+```
+
+---
+
+### Task 8: `ClaimStanceAgent` — 4-way verdict
+
+**Files:**
+- Modify: `backend/agents/base.py` (abstractmethod signature)
+- Create: `backend/agents/claim_stance.py`
+- Create: `backend/tests/test_claim_stance.py`
+
+- [ ] **Step 1: Write the failing tests** — create `backend/tests/test_claim_stance.py`:
+
+```python
+import pytest
+from unittest.mock import AsyncMock, patch
+from backend.agents.claim_stance import ClaimStanceAgent
+
+
+@pytest.fixture
+def agent():
+    return ClaimStanceAgent()
+
+
+@pytest.mark.parametrize("verdict", ["equivalent", "supports", "contradicts", "unrelated"])
+async def test_returns_valid_verdict(agent, verdict):
+    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value={"stance": verdict})):
+        assert await agent.run(claim_a="A", claim_b="B") == verdict
+
+
+async def test_invalid_verdict_defaults_unrelated(agent):
+    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value={"stance": "maybe"})):
+        assert await agent.run(claim_a="A", claim_b="B") == "unrelated"
+
+
+async def test_malformed_response_defaults_unrelated(agent):
+    with patch.object(agent, "_call_llm_json", new=AsyncMock(return_value={})):
+        assert await agent.run(claim_a="A", claim_b="B") == "unrelated"
+
+
+async def test_llm_error_defaults_unrelated(agent):
+    with patch.object(agent, "_call_llm_json", new=AsyncMock(side_effect=RuntimeError("down"))):
+        assert await agent.run(claim_a="A", claim_b="B") == "unrelated"
+```
+
+- [ ] **Step 2: Run to confirm failure** — `pixi run pytest backend/tests/test_claim_stance.py -v`. Expected: ImportError.
+
+- [ ] **Step 3: Change the abstractmethod in `backend/agents/base.py`** — replace:
+
+```python
+    @abstractmethod
+    async def run(self, paper_id: str, **kwargs) -> dict:
+        pass
+```
+
+with:
+
+```python
+    @abstractmethod
+    async def run(self, **kwargs) -> dict:
+        pass
+```
+
+- [ ] **Step 4: Create `backend/agents/claim_stance.py`:**
+
+```python
+import logging
+from backend.agents.base import BaseAgent
+
+logger = logging.getLogger(__name__)
+
+_VALID = {"equivalent", "supports", "contradicts", "unrelated"}
+
+_SYSTEM_PROMPT = """\
+You assess the logical relationship between two scientific claims, A and B.
+
+Return JSON with one field "stance", one of:
+- "equivalent": A and B assert the same thing (same quantity, same direction, same scope).
+  Be strict — "improves X by 5%" and "improves X by 50%" are NOT equivalent.
+- "supports": distinct claims that corroborate or agree.
+- "contradicts": claims that make opposing assertions about the same thing.
+- "unrelated": different topics.
+
+Respond with valid JSON only, no prose, no markdown:
+{"stance": "equivalent|supports|contradicts|unrelated"}
+"""
+
+
+class ClaimStanceAgent(BaseAgent):
+    async def run(self, **kwargs) -> str:
+        """Return one of equivalent|supports|contradicts|unrelated. Defaults to 'unrelated' on any failure."""
+        claim_a = kwargs.get("claim_a", "")
+        claim_b = kwargs.get("claim_b", "")
+        try:
+            result = await self._call_llm_json(_SYSTEM_PROMPT, f'Claim A: "{claim_a}"\nClaim B: "{claim_b}"')
+            stance = result.get("stance", "unrelated")
+            if stance not in _VALID:
+                logger.warning("Invalid stance %r — defaulting to unrelated", stance)
+                return "unrelated"
+            return stance
+        except Exception as e:
+            logger.error("ClaimStanceAgent failed: %s", e)
+            return "unrelated"
+```
+
+- [ ] **Step 5: Run tests** — `pixi run pytest backend/tests/test_claim_stance.py -v`. Expected: 7 PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add backend/agents/base.py backend/agents/claim_stance.py backend/tests/test_claim_stance.py
+git commit -m "feat(M1): ClaimStanceAgent — 4-way verdict (equivalent/supports/contradicts/unrelated)"
+```
+
+---
+
+### Task 9: Worker + `resolve` Runner
+
+**Files:**
+- Modify: `backend/config.py` (worker settings)
+- Rewrite: `backend/worker.py`
+- Create: `backend/resolve.py`
+- Create: `backend/tests/test_resolve.py`
+
+- [ ] **Step 1: Update `backend/config.py`** — replace the four paper-worker settings (`verification_workers`, `verification_poll_interval`, `claim_dedup_threshold`, `extraction_job_delay`) with:
+
+```python
+    # Background worker
+    worker_concurrency: int = 2
+    worker_poll_interval: int = 10   # seconds between queue polls
+    resolve_job_delay: float = 2.0   # seconds between resolve jobs (rate-limit LLM)
+    resolve_top_k: int = 10          # candidate nodes retrieved per resolve
+```
+
+- [ ] **Step 2: Write the failing tests** — create `backend/tests/test_resolve.py`:
+
+```python
+import pytest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from backend.db.postgres import get_pool
+
+
+async def _mk_source(conn, url):
+    r = await conn.execute("INSERT INTO sources (url, source_type) VALUES (%s,'url') RETURNING id", (url,))
+    return str((await r.fetchone())[0])
+
+
+async def _mk_claim(conn, source_id, text, status="pending", node_uuid=None):
+    r = await conn.execute(
+        "INSERT INTO claims (text, claim_type, confidence, status, graphiti_node_uuid) "
+        "VALUES (%s,'conceptual',0.5,%s,%s) RETURNING id",
+        (text, status, node_uuid),
+    )
+    cid = str((await r.fetchone())[0])
+    await conn.execute(
+        "INSERT INTO claim_sources (claim_id, source_id, submitted_text) VALUES (%s,%s,%s)",
+        (cid, source_id, text),
+    )
+    await conn.commit()
+    return cid
+
+
+def _node(claim_id, uuid, name):
+    return SimpleNamespace(attributes={"claim_id": claim_id}, uuid=uuid, name=name)
+
+
+def _fake_graphiti(nodes):
+    g = SimpleNamespace()
+    g.search_ = AsyncMock(return_value=SimpleNamespace(nodes=nodes, edges=[], episodes=[]))
+    return g
+
+
+async def test_resolve_equivalent_merges(db_available):
+    from backend.resolve import run_resolve
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s1 = await _mk_source(conn, "https://ex.com/r-eq-canon")
+        s2 = await _mk_source(conn, "https://ex.com/r-eq-new")
+        canon = await _mk_claim(conn, s1, "Attention is O(n^2)", status="resolved", node_uuid="node-canon")
+        pending = await _mk_claim(conn, s2, "Self-attention scales quadratically")
+
+    g = _fake_graphiti([_node(canon, "node-canon", "Attention is O(n^2)")])
+    with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)), \
+         patch("backend.resolve.ClaimStanceAgent.run", new=AsyncMock(return_value="equivalent")):
+        await run_resolve(pending)
+
+    async with pool.connection() as conn:
+        st = await (await conn.execute("SELECT status FROM claims WHERE id=%s", (pending,))).fetchone()
+        mg = await (await conn.execute(
+            "SELECT into_claim_id FROM claim_merges WHERE from_claim_id=%s", (pending,))).fetchone()
+    assert st[0] == "merged"
+    assert mg is not None and str(mg[0]) == canon
+
+
+async def test_resolve_no_candidates_creates_node(db_available):
+    from backend.resolve import run_resolve
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s = await _mk_source(conn, "https://ex.com/r-nocand")
+        cid = await _mk_claim(conn, s, "A wholly novel claim about widgets")
+
+    g = _fake_graphiti([])
+    with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)), \
+         patch("backend.resolve.add_claim_node", new=AsyncMock(return_value="node-new")):
+        await run_resolve(cid)
+
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT status, graphiti_node_uuid FROM claims WHERE id=%s", (cid,))).fetchone()
+    assert row[0] == "resolved" and row[1] == "node-new"
+
+
+async def test_resolve_contradicts_tags_conflicting(db_available):
+    from backend.resolve import run_resolve
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s1 = await _mk_source(conn, "https://ex.com/r-con-canon")
+        s2 = await _mk_source(conn, "https://ex.com/r-con-new")
+        canon = await _mk_claim(conn, s1, "Transformers generalize compositionally",
+                                status="resolved", node_uuid="node-c")
+        pending = await _mk_claim(conn, s2, "Transformers do not generalize compositionally")
+
+    g = _fake_graphiti([_node(canon, "node-c", "Transformers generalize compositionally")])
+    edge = AsyncMock(return_value=True)
+    with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)), \
+         patch("backend.resolve.ClaimStanceAgent.run", new=AsyncMock(return_value="contradicts")), \
+         patch("backend.resolve.add_claim_node", new=AsyncMock(return_value="node-new")), \
+         patch("backend.resolve.add_stance_edge", new=edge):
+        await run_resolve(pending)
+
+    async with pool.connection() as conn:
+        new_tags = (await (await conn.execute("SELECT tags FROM claims WHERE id=%s", (pending,))).fetchone())[0]
+        canon_tags = (await (await conn.execute("SELECT tags FROM claims WHERE id=%s", (canon,))).fetchone())[0]
+    assert "conflicting" in new_tags and "conflicting" in canon_tags
+    assert edge.await_args.kwargs.get("stance") == "contradicts" or "contradicts" in edge.await_args.args
+
+
+async def test_resolve_graphiti_unavailable_is_noop(db_available):
+    from backend.resolve import run_resolve
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s = await _mk_source(conn, "https://ex.com/r-nograph")
+        cid = await _mk_claim(conn, s, "Claim with no graph backend")
+
+    with patch("backend.resolve.get_graphiti", new=AsyncMock(side_effect=Exception("unavailable"))):
+        await run_resolve(cid)  # must not raise
+
+    async with pool.connection() as conn:
+        st = (await (await conn.execute("SELECT status FROM claims WHERE id=%s", (cid,))).fetchone())[0]
+    assert st == "pending"  # left for retry/challenge
+```
+
+- [ ] **Step 3: Run to confirm failure** — `pixi run pytest backend/tests/test_resolve.py -v`. Expected: ImportError.
+
+- [ ] **Step 4: Create `backend/resolve.py`:**
+
+```python
+"""resolve(claim_id): identity resolution + edge inference for one claim.
+
+1. retrieve similar canonical claim NODES (threshold-gated).
+2. 4-way stance per candidate via ClaimStanceAgent.
+3. equivalent (pending claim only, non-amendment) -> merge into canonical (tombstone).
+4. else -> create node + write SUPPORTS/CONTRADICTS edges, tag [conflicting] on contradictions.
+"""
+import copy
+import logging
+
+from graphiti_core.search.search_config_recipes import NODE_HYBRID_SEARCH_RRF
+
+from backend.agents.claim_stance import ClaimStanceAgent
+from backend.config import settings
+from backend.constants import STANCE_SIMILARITY_THRESHOLD
+from backend.db.claims_graph import add_claim_node, add_stance_edge
+from backend.db.graphiti_client import get_graphiti
+from backend.db.postgres import get_pool
+
+logger = logging.getLogger(__name__)
+
+
+def _node_search_config(top_k: int):
+    cfg = copy.deepcopy(NODE_HYBRID_SEARCH_RRF)
+    cfg.limit = top_k
+    node_cfg = getattr(cfg, "node_config", None)
+    if node_cfg is not None and hasattr(node_cfg, "sim_min_score"):
+        node_cfg.sim_min_score = STANCE_SIMILARITY_THRESHOLD
+    return cfg
+
+
+async def _emit(event, payload):
+    try:
+        from backend.events import emit
+        await emit(event, payload)
+    except Exception:
+        pass
+
+
+async def run_resolve(claim_id: str) -> None:
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            "SELECT text, claim_type, confidence, status, graphiti_node_uuid, supersedes_id "
+            "FROM claims WHERE id=%s", (claim_id,))).fetchone()
+        if row is None:
+            logger.error("resolve: claim %s not found", claim_id)
+            return
+        text, claim_type, confidence, status, node_uuid, supersedes_id = row
+        src = await (await conn.execute(
+            "SELECT source_id FROM claim_sources WHERE claim_id=%s ORDER BY created_at LIMIT 1",
+            (claim_id,))).fetchone()
+        source_id = str(src[0]) if src else None
+
+    is_first = status == "pending"
+
+    # 1. retrieve candidate nodes
+    try:
+        graphiti = await get_graphiti()
+        results = await graphiti.search_(
+            query=text, config=_node_search_config(settings.resolve_top_k), group_ids=["claims"]
+        )
+        candidates = list(getattr(results, "nodes", []))
+    except Exception as e:
+        logger.warning("resolve: graphiti unavailable for %s: %s — leaving pending", claim_id, e)
+        return
+
+    # 2. stance per candidate
+    agent = ClaimStanceAgent()
+    verdicts = []  # (cand_claim_id, cand_node_uuid, stance)
+    for node in candidates:
+        cand_claim_id = (node.attributes or {}).get("claim_id")
+        if cand_claim_id == claim_id:
+            continue
+        stance = await agent.run(claim_a=text, claim_b=node.name)
+        verdicts.append((cand_claim_id, str(node.uuid), stance))
+
+    # 3. equivalence merge — pending first-resolution only, never for amendments
+    if is_first and supersedes_id is None:
+        equiv = next((v for v in verdicts if v[2] == "equivalent"), None)
+        if equiv:
+            into_id = equiv[0]
+            await _merge(pool, from_id=claim_id, into_id=into_id, model=settings.llm_model)
+            await _emit("claim.merged", {"from": claim_id, "into": into_id,
+                                         "source_id": source_id, "verdict": "equivalent"})
+            return
+
+    # 4. canonical branch — create node if absent
+    if not node_uuid:
+        node_uuid = await add_claim_node(
+            graphiti=graphiti, claim_text=text, claim_type=claim_type,
+            claim_id=claim_id, confidence=confidence,
+        )
+        if node_uuid:
+            async with pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE claims SET graphiti_node_uuid=%s, status='resolved', updated_at=NOW() WHERE id=%s",
+                    (node_uuid, claim_id))
+                await conn.commit()
+            await _emit("claim.resolved", {"claim_id": claim_id, "graphiti_node_uuid": node_uuid})
+        else:
+            logger.warning("resolve: node creation failed for %s — leaving pending", claim_id)
+            return
+
+    # explicit SUPERSEDES edge for amendments
+    if supersedes_id:
+        async with pool.connection() as conn:
+            old = await (await conn.execute(
+                "SELECT graphiti_node_uuid FROM claims WHERE id=%s", (supersedes_id,))).fetchone()
+        if old and old[0]:
+            await add_stance_edge(graphiti, node_uuid, str(old[0]), "supersedes")
+            await _emit("claim.superseded", {"new_claim_id": claim_id, "superseded_claim_id": str(supersedes_id)})
+
+    # inferred SUPPORTS / CONTRADICTS edges
+    for cand_claim_id, cand_uuid, stance in verdicts:
+        if stance == "supports":
+            await add_stance_edge(graphiti, node_uuid, cand_uuid, "supports")
+        elif stance == "contradicts":
+            await add_stance_edge(graphiti, node_uuid, cand_uuid, "contradicts")
+            await _tag_conflicting(pool, claim_id, cand_uuid)
+            await _emit("claim.conflict_detected", {"claim_id": claim_id, "conflicting_node_uuid": cand_uuid})
+
+
+async def _merge(pool, from_id: str, into_id: str, model: str) -> None:
+    """Re-point the pending claim's single source row, log the merge, tombstone — one transaction."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            """
+            UPDATE claim_sources cs SET claim_id=%s
+            WHERE cs.claim_id=%s
+              AND NOT EXISTS (SELECT 1 FROM claim_sources e
+                              WHERE e.claim_id=%s AND e.source_id=cs.source_id)
+            """,
+            (into_id, from_id, into_id))
+        await conn.execute(
+            "INSERT INTO claim_merges (from_claim_id, into_claim_id, verdict, model) VALUES (%s,%s,'equivalent',%s)",
+            (from_id, into_id, model))
+        await conn.execute("UPDATE claims SET status='merged', updated_at=NOW() WHERE id=%s", (from_id,))
+        await conn.commit()
+
+
+async def _tag_conflicting(pool, claim_id: str, peer_node_uuid: str) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE claims SET tags=array_append(tags,'conflicting'), updated_at=NOW() "
+            "WHERE id=%s AND NOT ('conflicting'=ANY(tags))", (claim_id,))
+        await conn.execute(
+            "UPDATE claims SET tags=array_append(tags,'conflicting'), updated_at=NOW() "
+            "WHERE graphiti_node_uuid=%s AND NOT ('conflicting'=ANY(tags))", (peer_node_uuid,))
+        await conn.commit()
+    await _emit("claim.tag_changed", {"claim_id": claim_id, "tag": "conflicting", "action": "added"})
+```
+
+- [ ] **Step 5: Rewrite `backend/worker.py`:**
+
+```python
+"""Background worker: polls jobs, dispatches with bounded concurrency.
+SELECT FOR UPDATE SKIP LOCKED so multiple workers coexist safely."""
+import asyncio
+import logging
+
+from backend.config import settings
+from backend.db.postgres import get_pool
+
+logger = logging.getLogger(__name__)
+_worker_task: asyncio.Task | None = None
+
+
+async def enqueue_resolve(claim_id: str, description: str = "") -> None:
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO jobs (claim_id, job_type, description) VALUES (%s, 'resolve', %s)",
+            (claim_id, description))
+        await conn.commit()
+
+
+async def _claim_job():
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        row = await (await conn.execute(
+            """
+            UPDATE jobs SET status='running', updated_at=NOW()
+            WHERE id = (SELECT id FROM jobs WHERE status='pending'
+                        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+            RETURNING id, claim_id, job_type
+            """)).fetchone()
+        await conn.commit()
+    return (str(row[0]), str(row[1]), row[2]) if row else None
+
+
+async def _mark_job(job_id: str, status: str) -> None:
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE jobs SET status=%s, updated_at=NOW() WHERE id=%s", (status, job_id))
+        await conn.commit()
+
+
+async def _worker_loop(semaphore: asyncio.Semaphore) -> None:
+    while True:
+        try:
+            claimed = await _claim_job()
+            if not claimed:
+                await asyncio.sleep(settings.worker_poll_interval)
+                continue
+            job_id, claim_id, job_type = claimed
+            async with semaphore:
+                try:
+                    if job_type == "resolve":
+                        from backend.resolve import run_resolve
+                        await run_resolve(claim_id)
+                    await _mark_job(job_id, "completed")
+                except Exception as e:
+                    logger.error("job %s failed: %s", job_id, e)
+                    await _mark_job(job_id, "failed")
+                await asyncio.sleep(settings.resolve_job_delay)
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error("worker loop error: %s", e)
+            await asyncio.sleep(settings.worker_poll_interval)
+
+
+async def start_worker() -> None:
+    global _worker_task
+    semaphore = asyncio.Semaphore(settings.worker_concurrency)
+    _worker_task = asyncio.create_task(_worker_loop(semaphore))
+    logger.info("worker started (concurrency=%d)", settings.worker_concurrency)
+
+
+async def stop_worker() -> None:
+    global _worker_task
+    if _worker_task:
+        _worker_task.cancel()
+        try:
+            await _worker_task
+        except asyncio.CancelledError:
+            pass
+        _worker_task = None
+```
+
+- [ ] **Step 6: Run tests** — `pixi run pytest backend/tests/test_resolve.py -v`. Expected: 4 PASS (skip if no DB).
+
+- [ ] **Step 7: Run the resolution-engine tests together** — `pixi run pytest backend/tests/test_scoring.py backend/tests/test_claim_stance.py backend/tests/test_resolve.py -v`. Expected: all PASS.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add backend/config.py backend/worker.py backend/resolve.py backend/tests/test_resolve.py
+git commit -m "feat(M1): resolve worker + runner — node retrieval, 4-way stance, merge/edges/tags"
+```
+
+---
