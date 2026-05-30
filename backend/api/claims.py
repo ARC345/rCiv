@@ -1,200 +1,127 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from backend.db.postgres import get_pool
-from backend.constants import PAPERS_DEFAULT_LIMIT
+from backend.scoring.confidence import get_initial_confidence_for_claim
 
 logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/claims", tags=["claims"])
 
+_VALID_TYPES = {"empirical", "methodological", "conceptual", "boundary"}
+_VALID_SOURCE_TYPES = {"arxiv", "doi", "url", "agent"}
 
-# ---------------------------------------------------------------------------
-# Schemas
-# ---------------------------------------------------------------------------
+# Shared SELECT — canonical claim row + live source_count.
+_CLAIM_SELECT = """
+    SELECT c.id, c.text, c.claim_type, c.confidence, c.tags, c.status,
+           c.graphiti_node_uuid, c.supersedes_id, c.created_at, c.updated_at,
+           (SELECT COUNT(*) FROM claim_sources cs WHERE cs.claim_id = c.id) AS source_count
+    FROM claims c
+"""
+
+
+class ClaimSubmission(BaseModel):
+    text: str
+    source_url: str
+    source_type: str = "url"
+    source_title: Optional[str] = None
+    claim_type: str
+    constitutional: bool = False
+    supersedes_id: Optional[str] = None
 
 
 class ClaimResponse(BaseModel):
     id: str
-    paper_id: str
     text: str
     claim_type: str
-    confidence_score: float
+    confidence: float
+    tags: list[str]
     status: str
     graphiti_node_uuid: Optional[str]
+    supersedes_id: Optional[str]
+    source_count: int
     created_at: str
     updated_at: str
-
-
-class ClaimSubmission(BaseModel):
-    paper_id: str
-    text: str
-    claim_type: str
-    confidence_score: Optional[float] = None
-
-
-class ClaimListResponse(BaseModel):
-    items: list[ClaimResponse]
-    total: int
-    limit: int
-    offset: int
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _row_to_claim(row) -> ClaimResponse:
     return ClaimResponse(
         id=str(row[0]),
-        paper_id=str(row[1]),
-        text=row[2],
-        claim_type=row[3],
-        confidence_score=row[4],
+        text=row[1],
+        claim_type=row[2],
+        confidence=row[3],
+        tags=list(row[4]) if row[4] else [],
         status=row[5],
         graphiti_node_uuid=row[6],
-        created_at=row[7].isoformat(),
-        updated_at=row[8].isoformat(),
+        supersedes_id=str(row[7]) if row[7] else None,
+        source_count=int(row[10]),
+        created_at=row[8].isoformat(),
+        updated_at=row[9].isoformat(),
     )
 
 
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-
-
-@router.get("", response_model=ClaimListResponse)
-async def list_claims(
-    paper_id: Optional[str] = Query(None),
-    claim_type: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    min_score: Optional[float] = Query(None, ge=0.0, le=1.0),
-    max_score: Optional[float] = Query(None, ge=0.0, le=1.0),
-    limit: int = Query(PAPERS_DEFAULT_LIMIT, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-):
-    filters = []
-    params: list = []
-
-    if paper_id:
-        filters.append("paper_id = %s")
-        params.append(paper_id)
-    if claim_type:
-        filters.append("claim_type = %s")
-        params.append(claim_type)
-    if status:
-        filters.append("status = %s")
-        params.append(status)
-    if min_score is not None:
-        filters.append("confidence_score >= %s")
-        params.append(min_score)
-    if max_score is not None:
-        filters.append("confidence_score <= %s")
-        params.append(max_score)
-
-    where = ("WHERE " + " AND ".join(filters)) if filters else ""
-
-    try:
-        pool = await get_pool()
-        async with pool.connection() as conn:
-            count_result = await conn.execute(
-                f"SELECT COUNT(*) FROM claims {where}", params
-            )
-            total = (await count_result.fetchone())[0]
-
-            rows_result = await conn.execute(
-                f"""
-                SELECT id, paper_id, text, claim_type, confidence_score,
-                       status, graphiti_node_uuid, created_at, updated_at
-                FROM claims {where}
-                ORDER BY confidence_score DESC, created_at DESC
-                LIMIT %s OFFSET %s
-                """,
-                params + [limit, offset],
-            )
-            rows = await rows_result.fetchall()
-    except Exception as e:
-        logger.error(f"Failed to list claims: {e}")
-        raise HTTPException(status_code=500, detail="Failed to fetch claims")
-
-    return ClaimListResponse(
-        items=[_row_to_claim(r) for r in rows],
-        total=total,
-        limit=limit,
-        offset=offset,
+async def _get_or_create_source(conn, url, source_type, title) -> str:
+    result = await conn.execute(
+        """
+        INSERT INTO sources (url, source_type, title) VALUES (%s, %s, %s)
+        ON CONFLICT (url) DO UPDATE SET source_type = EXCLUDED.source_type
+        RETURNING id
+        """,
+        (url, source_type, title),
     )
-
-
-@router.get("/{claim_id}", response_model=ClaimResponse)
-async def get_claim(claim_id: str):
-    try:
-        pool = await get_pool()
-        async with pool.connection() as conn:
-            result = await conn.execute(
-                """
-                SELECT id, paper_id, text, claim_type, confidence_score,
-                       status, graphiti_node_uuid, created_at, updated_at
-                FROM claims WHERE id = %s
-                """,
-                (claim_id,),
-            )
-            row = await result.fetchone()
-    except Exception as e:
-        logger.error(f"Failed to fetch claim {claim_id}: {e}")
-        raise HTTPException(status_code=500, detail="Failed to fetch claim")
-
-    if row is None:
-        raise HTTPException(status_code=404, detail="Claim not found")
-    return _row_to_claim(row)
+    return str((await result.fetchone())[0])
 
 
 @router.post("", status_code=201, response_model=ClaimResponse)
 async def submit_claim(claim: ClaimSubmission):
-    # TODO: auth — contributor role required
-    valid_types = {"empirical", "methodological", "conceptual", "boundary"}
-    if claim.claim_type not in valid_types:
+    # TODO: auth — contributor role required; admin required when constitutional (M3)
+    if claim.claim_type not in _VALID_TYPES:
+        raise HTTPException(422, f"claim_type must be one of {sorted(_VALID_TYPES)}")
+    if claim.source_type not in _VALID_SOURCE_TYPES:
         raise HTTPException(
-            status_code=422,
-            detail=f"claim_type must be one of {sorted(valid_types)}",
+            422, f"source_type must be one of {sorted(_VALID_SOURCE_TYPES)}"
         )
 
-    from backend.scoring.confidence import get_initial_confidence_for_claim
-
-    score = (
-        claim.confidence_score
-        if claim.confidence_score is not None
-        else get_initial_confidence_for_claim(claim.claim_type)
-    )
+    confidence = get_initial_confidence_for_claim(claim.claim_type)
+    tags = ["preliminary"] + (["constitutional"] if claim.constitutional else [])
 
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
-            # Verify paper exists
-            check = await conn.execute(
-                "SELECT id FROM papers WHERE id = %s", (claim.paper_id,)
+            source_id = await _get_or_create_source(
+                conn, claim.source_url, claim.source_type, claim.source_title
             )
-            if await check.fetchone() is None:
-                raise HTTPException(status_code=404, detail="Paper not found")
-
             result = await conn.execute(
                 """
-                INSERT INTO claims (paper_id, text, claim_type, confidence_score)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (paper_id, text) DO UPDATE
-                    SET updated_at = NOW()
-                RETURNING id, paper_id, text, claim_type, confidence_score,
-                          status, graphiti_node_uuid, created_at, updated_at
+                INSERT INTO claims (text, claim_type, confidence, tags, supersedes_id)
+                VALUES (%s, %s, %s, %s, %s) RETURNING id
                 """,
-                (claim.paper_id, claim.text, claim.claim_type, score),
+                (claim.text, claim.claim_type, confidence, tags, claim.supersedes_id),
             )
-            row = await result.fetchone()
+            claim_id = str((await result.fetchone())[0])
+            await conn.execute(
+                "INSERT INTO claim_sources (claim_id, source_id, submitted_text) VALUES (%s, %s, %s)",
+                (claim_id, source_id, claim.text),
+            )
+            await conn.execute(
+                "INSERT INTO jobs (claim_id, job_type, description) VALUES (%s, 'resolve', %s)",
+                (claim_id, f"resolve new claim: {claim.text[:80]}"),
+            )
             await conn.commit()
+
+            result = await conn.execute(_CLAIM_SELECT + " WHERE c.id = %s", (claim_id,))
+            row = await result.fetchone()
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to insert claim: {e}")
-        raise HTTPException(status_code=500, detail="Failed to store claim")
+        logger.error("submit_claim failed: %s", e)
+        raise HTTPException(500, "Failed to store claim")
+
+    try:
+        from backend.events import emit
+
+        await emit("claim.created", {"claim_id": claim_id, "source_id": source_id})
+    except Exception:
+        pass
 
     return _row_to_claim(row)
