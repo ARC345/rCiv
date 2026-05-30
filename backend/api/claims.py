@@ -34,6 +34,24 @@ class ClaimSubmission(BaseModel):
     confidence_score: Optional[float] = None
 
 
+class ClaimEvaluateRequest(BaseModel):
+    """Agent/Court evaluation of a claim to update its confidence score."""
+    stance: str = "supports"  # supports | contradicts | qualifies
+    weight: float = 0.5  # 0.0 to 1.0
+    source_id: str = "agent"
+
+
+class ClaimEvaluateResponse(BaseModel):
+    claim_id: str
+    stance: str
+    weight: float
+    previous_score: float
+    new_score: float
+    new_status: str
+    paper_id: str
+    paper_confidence: float
+
+
 class ClaimListResponse(BaseModel):
     items: list[ClaimResponse]
     total: int
@@ -198,3 +216,88 @@ async def submit_claim(claim: ClaimSubmission):
         raise HTTPException(status_code=500, detail="Failed to store claim")
 
     return _row_to_claim(row)
+
+
+# ---------------------------------------------------------------------------
+# POST /claims/{claim_id}/evaluate
+# ---------------------------------------------------------------------------
+
+
+def _validate_stance(stance: str) -> None:
+    valid = {"supports", "contradicts", "qualifies"}
+    if stance not in valid:
+        raise HTTPException(
+            status_code=422,
+            detail=f"stance must be one of {sorted(valid)}",
+        )
+
+
+@router.post("/{claim_id}/evaluate", response_model=ClaimEvaluateResponse)
+async def evaluate_claim(claim_id: str, req: ClaimEvaluateRequest):
+    """
+    Apply an agent or Court verdict to a claim.
+    Updates claim confidence, derives status, and recomputes parent paper confidence.
+    This is the endpoint the Court calls to record rulings (Issue #34).
+    """
+    _validate_stance(req.stance)
+    if not 0.0 <= req.weight <= 1.0:
+        raise HTTPException(
+            status_code=422, detail="weight must be between 0.0 and 1.0"
+        )
+
+    from backend.scoring.confidence import (
+        derive_and_persist_paper_confidence,
+        update_claim_confidence,
+    )
+
+    try:
+        # Get the claim's current score so we can report it
+        pool = await get_pool()
+        async with pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT confidence_score, paper_id FROM claims WHERE id = %s",
+                (claim_id,),
+            )
+            row = await result.fetchone()
+
+        if row is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+
+        previous_score = float(row[0])
+        paper_id = str(row[1])
+
+        # Update claim confidence — this also updates status internally
+        new_score = await update_claim_confidence(
+            claim_id=claim_id,
+            stance=req.stance,
+            weight=req.weight,
+            source_id=req.source_id,
+        )
+
+        # Get the updated status
+        async with pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT status FROM claims WHERE id = %s", (claim_id,)
+            )
+            status_row = await result.fetchone()
+        new_status = status_row[0] if status_row else "unknown"
+
+        # Recompute parent paper confidence
+        paper_confidence = await derive_and_persist_paper_confidence(paper_id)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to evaluate claim {claim_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to evaluate claim")
+
+    return ClaimEvaluateResponse(
+        claim_id=claim_id,
+        stance=req.stance,
+        weight=req.weight,
+        previous_score=previous_score,
+        new_score=new_score,
+        new_status=new_status,
+        paper_id=paper_id,
+        paper_confidence=paper_confidence,
+    )

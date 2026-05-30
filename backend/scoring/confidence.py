@@ -130,6 +130,9 @@ async def update_claim_confidence(
         )
         await conn.commit()
 
+    # Update status based on new score
+    await update_claim_status(claim_id, new_score)
+
     logger.info(
         "Claim %s confidence: %.3f -> %.3f (stance=%s, weight=%.2f, source=%s)",
         claim_id, current_score, new_score, stance, weight, source_id,
@@ -255,6 +258,32 @@ async def assign_tags(paper_id: str, score: float) -> tuple[str, list[str]]:
         await conn.commit()
 
     return status, list(row[0]) if row[0] else []
+
+
+async def update_claim_status(claim_id: str, score: float) -> str:
+    """
+    Derive claim status from confidence score and persist it.
+    Returns the new status string.
+    """
+    from backend.db.postgres import get_pool
+
+    if score >= VERIFIED_THRESHOLD:
+        status = "verified"
+    elif score <= DISPUTED_THRESHOLD:
+        status = "disputed"
+    else:
+        status = "preliminary"
+
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE claims SET status = %s, updated_at = NOW() WHERE id = %s",
+            (status, claim_id),
+        )
+        await conn.commit()
+
+    logger.info("Claim %s status set to %s (score=%.3f)", claim_id, status, score)
+    return status
 
 
 async def add_tag(paper_id: str, tag: str) -> None:

@@ -357,3 +357,265 @@ async def test_list_claims_filters_by_paper_id(db_conn):
     assert list_resp.status_code == 200
     items = list_resp.json()["items"]
     assert all(item["paper_id"] == paper_id for item in items)
+
+
+# ---------------------------------------------------------------------------
+# POST /claims/{claim_id}/evaluate
+# ---------------------------------------------------------------------------
+
+
+def _make_evaluate_mocks(claim_exists=True):
+    """Set up mocks for the evaluate endpoint and return (pool, claim_row).
+
+    Builds a pool mock that returns:
+      1. claim lookup -> (confidence, paper_id)
+      2. status lookup -> (status,)
+    Also patches update_claim_confidence and derive_and_persist_paper_confidence.
+    """
+    claim_row = (
+        "00000000-0000-0000-0000-000000000002",
+        "00000000-0000-0000-0000-000000000001",
+        "My claim text",
+        "empirical",
+        0.3,
+        "preliminary",
+        None,
+        __import__("datetime").datetime(
+            2026, 4, 12, tzinfo=__import__("datetime").timezone.utc
+        ),
+        __import__("datetime").datetime(
+            2026, 4, 12, tzinfo=__import__("datetime").timezone.utc
+        ),
+    )
+
+    conn = AsyncMock()
+
+    def _execute_side_effect(*args):
+        sql = args[0]
+        result_mock = AsyncMock()
+        if "SELECT confidence_score, paper_id" in sql:
+            if claim_exists:
+                result_mock.fetchone = AsyncMock(
+                    return_value=(claim_row[4], claim_row[1])
+                )
+            else:
+                result_mock.fetchone = AsyncMock(return_value=None)
+        elif "SELECT status FROM claims" in sql:
+            result_mock.fetchone = AsyncMock(return_value=("verified",))
+        else:
+            result_mock.fetchone = AsyncMock(return_value=claim_row)
+        return result_mock
+
+    conn.execute = AsyncMock(side_effect=_execute_side_effect)
+
+    cm = AsyncMock()
+    cm.__aenter__ = AsyncMock(return_value=conn)
+    cm.__aexit__ = AsyncMock(return_value=False)
+
+    pool = AsyncMock()
+    pool.connection = MagicMock(return_value=cm)
+    return pool, claim_row
+
+
+async def test_evaluate_claim_support_returns_200():
+    pool, _ = _make_evaluate_mocks()
+    with (
+        patch("backend.api.claims.get_pool", return_value=pool),
+        patch(
+            "backend.scoring.confidence.update_claim_confidence",
+            new=AsyncMock(return_value=0.35),
+        ),
+        patch(
+            "backend.scoring.confidence.derive_and_persist_paper_confidence",
+            new=AsyncMock(return_value=0.5),
+        ),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={"stance": "supports", "weight": 1.0, "source_id": "court"},
+            )
+    assert response.status_code == 200
+
+
+async def test_evaluate_claim_response_shape():
+    pool, _ = _make_evaluate_mocks()
+    with (
+        patch("backend.api.claims.get_pool", return_value=pool),
+        patch(
+            "backend.scoring.confidence.update_claim_confidence",
+            new=AsyncMock(return_value=0.35),
+        ),
+        patch(
+            "backend.scoring.confidence.derive_and_persist_paper_confidence",
+            new=AsyncMock(return_value=0.5),
+        ),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={"stance": "supports", "weight": 0.8},
+            )
+    data = response.json()
+    for field in (
+        "claim_id",
+        "stance",
+        "weight",
+        "previous_score",
+        "new_score",
+        "new_status",
+        "paper_id",
+        "paper_confidence",
+    ):
+        assert field in data, f"missing field: {field}"
+    assert data["previous_score"] == 0.3
+    assert data["new_score"] == 0.35
+    assert data["paper_confidence"] == 0.5
+
+
+async def test_evaluate_claim_contradicts_lowers_score():
+    pool, _ = _make_evaluate_mocks()
+    with (
+        patch("backend.api.claims.get_pool", return_value=pool),
+        patch(
+            "backend.scoring.confidence.update_claim_confidence",
+            new=AsyncMock(return_value=0.25),
+        ),
+        patch(
+            "backend.scoring.confidence.derive_and_persist_paper_confidence",
+            new=AsyncMock(return_value=0.4),
+        ),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={"stance": "contradicts", "weight": 0.7},
+            )
+    assert response.status_code == 200
+    assert response.json()["new_score"] < response.json()["previous_score"]
+
+
+async def test_evaluate_claim_invalid_stance_returns_422():
+    pool, _ = _make_evaluate_mocks()
+    with patch("backend.api.claims.get_pool", return_value=pool):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={"stance": "invalid", "weight": 0.5},
+            )
+    assert response.status_code == 422
+
+
+async def test_evaluate_claim_invalid_weight_returns_422():
+    pool, _ = _make_evaluate_mocks()
+    with patch("backend.api.claims.get_pool", return_value=pool):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={"stance": "supports", "weight": 1.5},
+            )
+    assert response.status_code == 422
+
+
+async def test_evaluate_claim_not_found_returns_404():
+    pool, _ = _make_evaluate_mocks(claim_exists=False)
+    with patch("backend.api.claims.get_pool", return_value=pool):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000099/evaluate",
+                json={"stance": "supports", "weight": 0.5},
+            )
+    assert response.status_code == 404
+
+
+async def test_evaluate_claim_uses_default_stance_and_weight():
+    """Defaults: stance='supports', weight=0.5, source_id='agent'."""
+    pool, _ = _make_evaluate_mocks()
+    with (
+        patch("backend.api.claims.get_pool", return_value=pool),
+        patch(
+            "backend.scoring.confidence.update_claim_confidence",
+            new=AsyncMock(return_value=0.35),
+        ) as mock_update,
+        patch(
+            "backend.scoring.confidence.derive_and_persist_paper_confidence",
+            new=AsyncMock(return_value=0.5),
+        ),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/claims/00000000-0000-0000-0000-000000000002/evaluate",
+                json={},
+            )
+    assert response.status_code == 200
+    mock_update.assert_called_once()
+    kwargs = mock_update.call_args.kwargs
+    assert kwargs["stance"] == "supports"
+    assert kwargs["weight"] == 0.5
+    assert kwargs["source_id"] == "agent"
+
+
+@pytest.mark.asyncio
+async def test_evaluate_claim_integration(db_conn):
+    """End-to-end: submit claim, evaluate it, verify score changes."""
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # Create paper
+        paper_resp = await client.post("/papers", json=_PAPER_PAYLOAD)
+    assert paper_resp.status_code == 201
+    paper_id = paper_resp.json()["id"]
+
+    # Create claim
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        claim_resp = await client.post(
+            "/claims",
+            json={
+                "paper_id": paper_id,
+                "text": "Self-attention scales quadratically",
+                "claim_type": "empirical",
+            },
+        )
+    assert claim_resp.status_code == 201
+    claim_id = claim_resp.json()["id"]
+    assert claim_resp.json()["confidence_score"] == pytest.approx(0.3, abs=0.01)
+
+    # Evaluate — support with full weight, should increase score
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        eval_resp = await client.post(
+            f"/claims/{claim_id}/evaluate",
+            json={"stance": "supports", "weight": 1.0, "source_id": "test-agent"},
+        )
+    assert eval_resp.status_code == 200
+    data = eval_resp.json()
+    assert data["claim_id"] == claim_id
+    assert data["paper_id"] == paper_id
+    assert data["previous_score"] == pytest.approx(0.3, abs=0.01)
+    assert data["new_score"] > data["previous_score"]
+    assert data["new_status"] in ("preliminary", "verified")
+
+    # Verify persisted
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        get_resp = await client.get(f"/claims/{claim_id}")
+    assert get_resp.json()["confidence_score"] == data["new_score"]
+
