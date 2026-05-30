@@ -1695,3 +1695,442 @@ git commit -m "feat(M1): resolve worker + runner — node retrieval, 4-way stanc
 ```
 
 ---
+
+## Chunk 4: Events, Query, Integration, Cleanup
+
+### Task 10: Events — claim event strings
+
+`backend/events.py` is generic (`emit`/`register_webhook`/`_webhooks`/`_deliver`) and needs no change. Only the tests get the new event names.
+
+**Files:**
+- Rewrite: `backend/tests/test_events.py`
+
+- [ ] **Step 1: Replace `backend/tests/test_events.py`:**
+
+```python
+import asyncio
+from unittest.mock import AsyncMock, patch
+from backend.events import _webhooks, emit, register_webhook
+
+
+async def test_register_webhook():
+    _webhooks.clear()
+    register_webhook("claim.created", "http://example.com/hook")
+    assert "claim.created" in _webhooks
+
+
+async def test_register_with_secret():
+    _webhooks.clear()
+    register_webhook("claim.merged", "http://example.com/hook", secret="s3cr3t")
+    assert _webhooks["claim.merged"][0]["secret"] == "s3cr3t"
+
+
+async def test_emit_delivers_to_registered():
+    _webhooks.clear()
+    register_webhook("claim.resolved", "http://example.com/hook")
+    with patch("backend.events._deliver", new=AsyncMock()) as deliver:
+        await emit("claim.resolved", {"claim_id": "1"})
+        await asyncio.sleep(0)
+    deliver.assert_called_once()
+
+
+async def test_emit_wildcard():
+    _webhooks.clear()
+    register_webhook("*", "http://example.com/all")
+    with patch("backend.events._deliver", new=AsyncMock()) as deliver:
+        await emit("claim.conflict_detected", {"claim_id": "1"})
+        await asyncio.sleep(0)
+    deliver.assert_called_once()
+
+
+async def test_emit_no_webhook_no_raise():
+    _webhooks.clear()
+    await emit("claim.superseded", {"claim_id": "1"})
+
+
+async def test_emit_specific_and_wildcard():
+    _webhooks.clear()
+    register_webhook("claim.created", "http://example.com/specific")
+    register_webhook("*", "http://example.com/all")
+    with patch("backend.events._deliver", new=AsyncMock()) as deliver:
+        await emit("claim.created", {"claim_id": "1"})
+        await asyncio.sleep(0)
+    assert deliver.call_count == 2
+```
+
+- [ ] **Step 2: Run** — `pixi run pytest backend/tests/test_events.py -v`. Expected: 6 PASS.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add backend/tests/test_events.py
+git commit -m "test(M1): claim event strings — created/resolved/merged/conflict_detected/superseded"
+```
+
+---
+
+### Task 11: Query Endpoint — canonical-claims-native
+
+**Files:**
+- Rewrite: `backend/api/query.py`
+- Modify: `backend/main.py` (register query router)
+- Rewrite: `backend/tests/test_query.py`
+
+- [ ] **Step 1: Replace `backend/tests/test_query.py`:**
+
+```python
+from httpx import AsyncClient, ASGITransport
+from backend.main import app
+
+
+def _client():
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+async def test_query_shape_or_unavailable():
+    async with _client() as c:
+        r = await c.post("/query", json={"query": "transformer attention complexity"})
+    # 503 when Graphiti/LLM unavailable in CI; 200 otherwise
+    assert r.status_code in (200, 503)
+    if r.status_code == 200:
+        d = r.json()
+        assert {"query", "answer", "ranked_claims"} <= set(d.keys())
+        assert isinstance(d["ranked_claims"], list)
+        for claim in d["ranked_claims"]:
+            assert {"id", "text", "confidence", "source_count", "rank_score"} <= set(claim.keys())
+```
+
+- [ ] **Step 2: Run to confirm failure** — `pixi run pytest backend/tests/test_query.py -v`. Expected: fail (old `group_ids=["papers"]` / `paper_id` shape) or 404 if router unregistered.
+
+- [ ] **Step 3: Rewrite `backend/api/query.py`:**
+
+```python
+import logging
+import os
+
+from fastapi import APIRouter, HTTPException
+from litellm import acompletion
+from pydantic import BaseModel
+
+from backend.config import settings
+from backend.constants import QUERY_DEFAULT_LIMIT
+from backend.db.graphiti_client import get_graphiti
+from backend.db.postgres import get_pool
+from backend.resolve import _node_search_config  # shared node-search recipe (threshold + limit)
+from backend.scoring.ranking import rank_claim
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/query", tags=["query"])
+os.environ.setdefault("GROQ_API_KEY", settings.groq_api_key)
+
+
+class QueryRequest(BaseModel):
+    query: str
+    limit: int = QUERY_DEFAULT_LIMIT
+
+
+class RankedClaim(BaseModel):
+    id: str
+    text: str
+    claim_type: str
+    confidence: float
+    source_count: int
+    rank_score: float
+
+
+class QueryResponse(BaseModel):
+    query: str
+    answer: str
+    ranked_claims: list[RankedClaim]
+
+
+@router.post("", response_model=QueryResponse)
+async def query_claims(request: QueryRequest):
+    try:
+        g = await get_graphiti()
+        results = await g.search_(
+            query=request.query, config=_node_search_config(request.limit), group_ids=["claims"]
+        )
+        nodes = list(getattr(results, "nodes", []))
+    except Exception as e:
+        logger.error("query search failed: %s", e)
+        raise HTTPException(503, "Search unavailable")
+
+    if not nodes:
+        return QueryResponse(query=request.query, answer="No relevant claims found.", ranked_claims=[])
+
+    ranked = await _rank_nodes(nodes, request.limit)
+    context = "\n".join(f"- [confidence {c.confidence:.2f}] {c.text}" for c in ranked)
+
+    try:
+        resp = await acompletion(
+            model=settings.llm_model,
+            messages=[
+                {"role": "system", "content": (
+                    "You are a research assistant. Answer using only the provided claims. "
+                    "Each carries a confidence score — reflect uncertainty where it is low. Be concise.")},
+                {"role": "user", "content": f"Claims:\n{context}\n\nQuestion: {request.query}"},
+            ],
+        )
+        answer = resp.choices[0].message.content
+    except Exception as e:
+        logger.error("query synthesis failed: %s", e)
+        raise HTTPException(503, "LLM synthesis unavailable")
+
+    return QueryResponse(query=request.query, answer=answer, ranked_claims=ranked)
+
+
+async def _rank_nodes(nodes, limit: int) -> list[RankedClaim]:
+    """Map candidate claim NODES back to canonical PostgreSQL rows (resolved only — merged
+    claims have no node and never appear), then rank by confidence * relevance * recency."""
+    claim_ids = [(n.attributes or {}).get("claim_id") for n in nodes]
+    claim_ids = [c for c in claim_ids if c]
+    if not claim_ids:
+        return []
+    # Per-node cosine isn't exposed by RRF; approximate relevance by retrieval position.
+    relevance = {cid: max(0.1, 1.0 - i / len(claim_ids)) for i, cid in enumerate(claim_ids)}
+    try:
+        pool = await get_pool()
+        async with pool.connection() as conn:
+            rows = await (await conn.execute(
+                """
+                SELECT c.id, c.text, c.claim_type, c.confidence, c.created_at,
+                       (SELECT COUNT(*) FROM claim_sources cs WHERE cs.claim_id = c.id)
+                FROM claims c
+                WHERE c.id = ANY(%s::uuid[]) AND c.status = 'resolved'
+                """,
+                (claim_ids,))).fetchall()
+    except Exception as e:
+        logger.warning("query ranking fetch failed: %s", e)
+        return []
+
+    scored = [(rank_claim(r[3], relevance.get(str(r[0]), 0.5), r[4]), r) for r in rows]
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [
+        RankedClaim(id=str(r[0]), text=r[1], claim_type=r[2], confidence=r[3],
+                    source_count=int(r[5]), rank_score=round(s, 4))
+        for s, r in scored[:limit]
+    ]
+```
+
+- [ ] **Step 4: Register the query router in `backend/main.py`** — add import + `app.include_router(query_router)`:
+
+```python
+from backend.api.query import router as query_router  # noqa: E402
+# ...
+app.include_router(query_router)
+```
+
+- [ ] **Step 5: Run tests** — `pixi run pytest backend/tests/test_query.py -v`. Expected: PASS (200 or 503).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add backend/api/query.py backend/main.py backend/tests/test_query.py
+git commit -m "feat(M1): query endpoint — canonical claims via node search, source_count, merged invisible"
+```
+
+---
+
+### Task 12: Integration Tests — full claim lifecycle
+
+**Files:**
+- Create: `backend/tests/test_integration.py`
+
+- [ ] **Step 1: Create `backend/tests/test_integration.py`:**
+
+```python
+from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from httpx import AsyncClient, ASGITransport
+from backend.main import app
+from backend.db.postgres import get_pool
+
+BASE = {"source_type": "arxiv", "claim_type": "empirical"}
+
+
+def _client():
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+def _node(claim_id, uuid, name):
+    return SimpleNamespace(attributes={"claim_id": claim_id}, uuid=uuid, name=name)
+
+
+def _fake_graphiti(nodes):
+    g = SimpleNamespace()
+    g.search_ = AsyncMock(return_value=SimpleNamespace(nodes=nodes, edges=[], episodes=[]))
+    return g
+
+
+async def test_submit_resolve_canonical_then_challenge(db_available):
+    """Submit -> resolve with no candidates -> canonical node -> challenge enqueues a job."""
+    from backend.resolve import run_resolve
+    async with _client() as c:
+        created = await c.post("/claims", json={
+            **BASE, "source_url": "https://arxiv.org/abs/int-canon",
+            "text": "BERT reaches 86.7 on GLUE"})
+        assert created.status_code == 201
+        cid = created.json()["id"]
+        assert created.json()["status"] == "pending"
+
+        with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=_fake_graphiti([]))), \
+             patch("backend.resolve.add_claim_node", new=AsyncMock(return_value="node-int-1")):
+            await run_resolve(cid)
+
+        got = await c.get(f"/claims/{cid}")
+        assert got.json()["status"] == "resolved"
+        assert len(got.json()["sources"]) == 1
+
+        ch = await c.post(f"/claims/{cid}/challenge")
+        assert ch.status_code == 200
+        job_id = ch.json()["job_id"]
+
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        row = await (await conn.execute("SELECT job_type FROM jobs WHERE id=%s", (job_id,))).fetchone()
+    assert row[0] == "resolve"
+
+
+async def test_equivalent_second_submission_merges(db_available):
+    """Two near-identical claims from different sources -> second merges into first."""
+    from backend.resolve import run_resolve
+    async with _client() as c:
+        a = await c.post("/claims", json={
+            **BASE, "source_url": "https://arxiv.org/abs/int-eq-a", "text": "Attention is O(n^2)"})
+        a_id = a.json()["id"]
+        with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=_fake_graphiti([]))), \
+             patch("backend.resolve.add_claim_node", new=AsyncMock(return_value="node-eq-a")):
+            await run_resolve(a_id)
+
+        b = await c.post("/claims", json={
+            **BASE, "source_url": "https://arxiv.org/abs/int-eq-b",
+            "text": "Self-attention scales quadratically with sequence length"})
+        b_id = b.json()["id"]
+        g = _fake_graphiti([_node(a_id, "node-eq-a", "Attention is O(n^2)")])
+        with patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)), \
+             patch("backend.resolve.ClaimStanceAgent.run", new=AsyncMock(return_value="equivalent")):
+            await run_resolve(b_id)
+
+        # b is now a tombstone pointing at a
+        b_detail = await c.get(f"/claims/{b_id}")
+        assert b_detail.json()["status"] == "merged"
+        assert b_detail.json()["merged_into"] == a_id
+
+        # a now backed by both sources and lists b in merged_from
+        a_detail = await c.get(f"/claims/{a_id}")
+        assert a_detail.json()["source_count"] == 2
+        assert b_id in a_detail.json()["merged_from"]
+
+        # default list hides the merged tombstone
+        listed = await c.get("/claims?status=resolved")
+        assert all(i["id"] != b_id for i in listed.json()["items"])
+
+
+async def test_conflicting_tag_filterable(db_available):
+    """A [conflicting]-tagged claim is retrievable via ?tag=conflicting."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s = await (await conn.execute(
+            "INSERT INTO sources (url, source_type) VALUES (%s,'url') RETURNING id",
+            ("https://ex.com/int-conf",))).fetchone()
+        cid = await (await conn.execute(
+            "INSERT INTO claims (text, claim_type, status, tags) "
+            "VALUES (%s,'conceptual','resolved','{preliminary,conflicting}') RETURNING id",
+            ("Disputed claim about compositional generalization",))).fetchone()
+        await conn.execute(
+            "INSERT INTO claim_sources (claim_id, source_id, submitted_text) VALUES (%s,%s,%s)",
+            (str(cid[0]), str(s[0]), "Disputed claim"))
+        await conn.commit()
+    async with _client() as c:
+        r = await c.get("/claims?tag=conflicting")
+    assert any(i["id"] == str(cid[0]) for i in r.json()["items"])
+```
+
+- [ ] **Step 2: Run** — `pixi run pytest backend/tests/test_integration.py -v`. Expected: 3 PASS (skip if no DB).
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add backend/tests/test_integration.py
+git commit -m "test(M1): integration — submit/resolve/merge/challenge lifecycle + conflicting filter"
+```
+
+---
+
+### Task 13: Delete All Paper-Centric Code
+
+**Files to delete** (production + tests):
+
+- [ ] **Step 1: Remove the files:**
+
+```bash
+git rm backend/api/papers.py \
+       backend/agents/peer_review.py \
+       backend/agents/adversarial.py \
+       backend/agents/claim_extractor.py \
+       backend/extraction.py \
+       backend/verification.py \
+       backend/tests/test_adversarial.py \
+       backend/tests/test_peer_review.py \
+       backend/tests/test_verification.py \
+       backend/tests/test_claim_extractor.py \
+       backend/tests/test_claims_api.py
+```
+
+**Kept deliberately** (not paper-*behavior*, still useful):
+- `backend/api/webhooks.py` — backs the events layer.
+- `backend/tests/test_webhooks_api.py` — generic webhook-registration coverage; it only uses paper event *strings*, so it's retained and the strings are renamed in Step 2.
+- `backend/tests/test_claims_eval.py` — depends only on `cosine_similarity` (kept in `ranking.py`) + an embedding-quality fixture; it's the only dedup/embedding calibration test. Keep it.
+
+- [ ] **Step 2: Rename paper event strings in `backend/tests/test_webhooks_api.py`** — replace the opaque paper event names with claim ones so the kept webhook test stays meaningful: `paper.submitted` → `claim.created`, `paper.verified` → `claim.resolved` (and any other `paper.*` literal → the nearest `claim.*` from the event table in the spec). Run `pixi run pytest backend/tests/test_webhooks_api.py -v` and confirm PASS.
+
+- [ ] **Step 3: Grep for dangling references** — confirm nothing still imports the deleted modules:
+
+```bash
+grep -rn "import" backend --include=*.py \
+  | grep -E "papers|peer_review|adversarial|claim_extractor|extraction|verification" \
+  | grep -v "conflict"
+```
+
+Expected: no `import` lines referencing the deleted modules. If `backend/main.py` still imports `papers_router`, remove that line (it should already be gone from the Task 3 rewrite). `backend/worker.py` no longer references `run_verification`/`run_extraction` after the Task 9 rewrite.
+
+- [ ] **Step 4: Run the full suite** — `pixi run pytest backend/tests/ -v --ignore=backend/tests/test_connections.py`. Expected: all PASS, no ImportError from deleted modules.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A
+git commit -m "feat(M1): remove all paper-centric code — papers API, extraction, verification, paper agents"
+```
+
+---
+
+### Task 14: Update Milestone Checklist + DoD
+
+**Files:**
+- Modify: `planning/milestones/M1-claims-platform.md`
+
+- [ ] **Step 1: Mark T1–T11 done**, change `**Status:**` to `Complete`, and amend two lines to match the canonical-claims design:
+  - **Event list** — add `claim.resolved` and `claim.merged` to the event/webhook bullet.
+  - **Constitutional DoD** — replace *"Constitutional claims exist in the graph and can only be written by admin"* with: *"Constitutional claims are tagged `[constitutional]` and carry a `SUPERSEDES` edge on amendment; admin-only write is enforced in M3 (auth deferred)."*
+  - Add a note under Scope: *"Implemented per `docs/superpowers/specs/2026-05-30-canonical-claims-dedup-design.md` — claims are canonical (one node per meaning); sources attach many-to-one; dedup is an LLM equivalence verdict, logged and reversible."*
+
+- [ ] **Step 2: Commit**
+
+```bash
+git add planning/milestones/M1-claims-platform.md
+git commit -m "docs: mark M1 complete — canonical claims, source-aware dedup"
+```
+
+---
+
+## Done — Definition of Done (whole plan)
+
+- A claim with a source ref can be submitted (`pending`), resolved into a canonical node or merged, retrieved, and challenged via API.
+- Two near-identical claims from different sources resolve to **one canonical claim** backed by both sources; the merge is logged in `claim_merges` and reversible; the tombstone is reachable by id and hidden from list/query.
+- Two conflicting claims get `CONTRADICTS` edges and `[conflicting]` tags.
+- Constitutional claims are tagged and carry `SUPERSEDES` on amendment (admin-only deferred to M3).
+- All paper-centric endpoints, agents, and models are removed.
+- `init_postgres()` is idempotent; the hard cut is `pixi run db-reset`.
+- Full test suite passes (DB/Graphiti-dependent tests skip cleanly when infra is down).
