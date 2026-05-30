@@ -50,7 +50,8 @@ CREATE TABLE claims (
     status             TEXT NOT NULL DEFAULT 'pending'
                            CHECK (status IN ('pending', 'resolved', 'merged')),
     graphiti_node_uuid TEXT,         -- NULL ⇔ not yet resolved; the worker's node-existence check
-
+    supersedes_id      UUID REFERENCES claims(id),  -- constitutional amendments; non-NULL ⇒
+                                                    -- skip equivalence merge, write SUPERSEDES edge
     created_at         TIMESTAMPTZ DEFAULT NOW(),
     updated_at         TIMESTAMPTZ DEFAULT NOW()
 );
