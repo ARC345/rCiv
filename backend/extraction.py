@@ -69,13 +69,13 @@ async def run_extraction(paper_id: str) -> None:
     existing_texts = [r[0] for r in existing_rows]
     existing_embeddings = []
     for text in existing_texts:
-        emb = await graphiti.embedder.create(input_data=[text])
+        emb = await graphiti.embedder.create(input_data=text)
         existing_embeddings.append(emb)
 
     persisted = 0
     for claim in claims:
         # Embedding dedup — skip if too similar to any stored or already-accepted claim
-        claim_emb = await graphiti.embedder.create(input_data=[claim["text"]])
+        claim_emb = await graphiti.embedder.create(input_data=claim["text"])
         if any(
             cosine_similarity(claim_emb, ex) >= settings.claim_dedup_threshold
             for ex in existing_embeddings
