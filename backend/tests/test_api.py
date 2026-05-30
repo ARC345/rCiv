@@ -88,3 +88,56 @@ async def test_submit_missing_source_url_422():
     async with client() as c:
         r = await c.post("/claims", json={"text": "x", "claim_type": "empirical"})
     assert r.status_code == 422
+
+
+async def test_list_returns_items_total():
+    async with client() as c:
+        r = await c.get("/claims")
+    assert r.status_code == 200
+    d = r.json()
+    assert "items" in d and "total" in d
+
+
+async def test_list_excludes_merged_by_default():
+    async with client() as c:
+        r = await c.get("/claims")
+    assert all(item["status"] != "merged" for item in r.json()["items"])
+
+
+async def test_list_filter_claim_type():
+    async with client() as c:
+        r = await c.get("/claims?claim_type=empirical")
+    assert r.status_code == 200
+    assert all(i["claim_type"] == "empirical" for i in r.json()["items"])
+
+
+async def test_get_by_id_includes_sources():
+    async with client() as c:
+        created = await c.post(
+            "/claims",
+            json={
+                **BASE,
+                "source_url": "https://arxiv.org/abs/t4-byid",
+                "text": "Unique t4 by-id claim",
+            },
+        )
+        cid = created.json()["id"]
+        r = await c.get(f"/claims/{cid}")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["id"] == cid
+    assert isinstance(d["sources"], list) and len(d["sources"]) == 1
+    assert d["sources"][0]["source_type"] == "arxiv"
+    assert isinstance(d["merged_from"], list)
+
+
+async def test_get_by_id_404():
+    async with client() as c:
+        r = await c.get("/claims/00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 404
+
+
+async def test_delete_not_allowed_405():
+    async with client() as c:
+        r = await c.delete("/claims/00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 405

@@ -1,6 +1,6 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
@@ -125,3 +125,149 @@ async def submit_claim(claim: ClaimSubmission):
         pass
 
     return _row_to_claim(row)
+
+
+class ClaimListResponse(BaseModel):
+    items: list[ClaimResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class SourceRef(BaseModel):
+    source_id: str
+    url: str
+    source_type: str
+    submitted_text: str
+
+
+class ClaimDetail(ClaimResponse):
+    sources: list[SourceRef] = []
+    merged_from: list[str] = []
+
+
+class MergedTombstone(BaseModel):
+    id: str
+    status: str
+    merged_into: str
+    text: str
+    confidence: float
+    tags: list[str]
+
+
+@router.get("", response_model=ClaimListResponse)
+async def list_claims(
+    claim_type: Optional[str] = Query(None),
+    tag: Optional[str] = Query(None),
+    source_id: Optional[str] = Query(None),
+    source_type: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
+    max_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    from backend.constants import CLAIMS_DEFAULT_LIMIT  # noqa: F401
+
+    filters, params = [], []
+    if status:
+        filters.append("c.status = %s")
+        params.append(status)
+    else:
+        filters.append("c.status IN ('pending','resolved')")  # hide merged tombstones
+    if claim_type:
+        filters.append("c.claim_type = %s")
+        params.append(claim_type)
+    if tag:
+        filters.append("%s = ANY(c.tags)")
+        params.append(tag)
+    if min_confidence is not None:
+        filters.append("c.confidence >= %s")
+        params.append(min_confidence)
+    if max_confidence is not None:
+        filters.append("c.confidence <= %s")
+        params.append(max_confidence)
+    # source filters require EXISTS against claim_sources (and sources for type)
+    if source_id:
+        filters.append(
+            "EXISTS (SELECT 1 FROM claim_sources cs WHERE cs.claim_id = c.id AND cs.source_id = %s)"
+        )
+        params.append(source_id)
+    if source_type:
+        filters.append(
+            "EXISTS (SELECT 1 FROM claim_sources cs JOIN sources s ON s.id = cs.source_id "
+            "WHERE cs.claim_id = c.id AND s.source_type = %s)"
+        )
+        params.append(source_type)
+
+    where = ("WHERE " + " AND ".join(filters)) if filters else ""
+    try:
+        pool = await get_pool()
+        async with pool.connection() as conn:
+            cnt = await conn.execute(f"SELECT COUNT(*) FROM claims c {where}", params)
+            total = (await cnt.fetchone())[0]
+            rows = await conn.execute(
+                _CLAIM_SELECT
+                + f" {where} ORDER BY c.confidence DESC, c.created_at DESC LIMIT %s OFFSET %s",
+                params + [limit, offset],
+            )
+            items = [_row_to_claim(r) for r in await rows.fetchall()]
+    except Exception as e:
+        logger.error("list_claims failed: %s", e)
+        raise HTTPException(500, "Failed to fetch claims")
+    return ClaimListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/{claim_id}")
+async def get_claim(claim_id: str):
+    try:
+        pool = await get_pool()
+        async with pool.connection() as conn:
+            result = await conn.execute(_CLAIM_SELECT + " WHERE c.id = %s", (claim_id,))
+            row = await result.fetchone()
+            if row is None:
+                raise HTTPException(404, "Claim not found")
+
+            if row[5] == "merged":
+                m = await conn.execute(
+                    "SELECT into_claim_id FROM claim_merges WHERE from_claim_id = %s "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (claim_id,),
+                )
+                into = await m.fetchone()
+                return MergedTombstone(
+                    id=str(row[0]),
+                    status="merged",
+                    merged_into=str(into[0]) if into else "",
+                    text=row[1],
+                    confidence=row[3],
+                    tags=list(row[4]) if row[4] else [],
+                )
+
+            srcs = await conn.execute(
+                """
+                SELECT cs.source_id, s.url, s.source_type, cs.submitted_text
+                FROM claim_sources cs JOIN sources s ON s.id = cs.source_id
+                WHERE cs.claim_id = %s ORDER BY cs.created_at
+                """,
+                (claim_id,),
+            )
+            sources = [
+                SourceRef(
+                    source_id=str(s[0]), url=s[1], source_type=s[2], submitted_text=s[3]
+                )
+                for s in await srcs.fetchall()
+            ]
+            mf = await conn.execute(
+                "SELECT from_claim_id FROM claim_merges WHERE into_claim_id = %s",
+                (claim_id,),
+            )
+            merged_from = [str(r[0]) for r in await mf.fetchall()]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("get_claim %s failed: %s", claim_id, e)
+        raise HTTPException(500, "Failed to fetch claim")
+
+    base = _row_to_claim(row).model_dump()
+    return ClaimDetail(**base, sources=sources, merged_from=merged_from)
