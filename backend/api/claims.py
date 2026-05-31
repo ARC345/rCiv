@@ -301,8 +301,14 @@ async def challenge_claim(claim_id: str):
                         (claim_id,),
                     )
                 ).fetchone()
-                if m:
-                    target = str(m[0])
+                # Invariant: a merged claim always has a claim_merges row (written
+                # atomically by the resolve worker). Its absence is data corruption —
+                # fail loud rather than silently enqueue a job against a tombstone.
+                if not m:
+                    raise HTTPException(
+                        409, "Claim is merged but has no canonical target"
+                    )
+                target = str(m[0])
 
             job = await (
                 await conn.execute(
