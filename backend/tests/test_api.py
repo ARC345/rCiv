@@ -164,3 +164,32 @@ async def test_challenge_404():
     async with client() as c:
         r = await c.post("/claims/00000000-0000-0000-0000-000000000000/challenge")
     assert r.status_code == 404
+
+
+async def test_get_source_with_claim_count():
+    url = "https://arxiv.org/abs/t6-src"
+    async with client() as c:
+        created = await c.post(
+            "/claims",
+            json={
+                **BASE,
+                "source_url": url,
+                "source_title": "Attention Is All You Need",
+                "text": "Unique t6 source claim",
+            },
+        )
+        sid = created.json()  # need source_id — fetch via detail
+        cid = sid["id"]
+        detail = await c.get(f"/claims/{cid}")
+        source_id = detail.json()["sources"][0]["source_id"]
+        r = await c.get(f"/sources/{source_id}")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["id"] == source_id
+    assert d["claim_count"] >= 1
+
+
+async def test_get_source_404():
+    async with client() as c:
+        r = await c.get("/sources/00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 404

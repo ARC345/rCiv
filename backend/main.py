@@ -12,6 +12,7 @@ from backend.db.init import init_postgres  # noqa: E402
 from backend.worker import start_worker, stop_worker  # noqa: E402
 from backend.api.claims import router as claims_router  # noqa: E402
 from backend.api.webhooks import router as webhooks_router  # noqa: E402
+from backend.api.sources import router as sources_router  # noqa: E402
 
 
 @asynccontextmanager
@@ -30,6 +31,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="RAS Research Platform", lifespan=lifespan)
 app.include_router(claims_router)
 app.include_router(webhooks_router)
+app.include_router(sources_router)
 
 
 @app.get("/health")
