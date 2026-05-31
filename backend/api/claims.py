@@ -11,6 +11,7 @@ router = APIRouter(prefix="/claims", tags=["claims"])
 
 _VALID_TYPES = {"empirical", "methodological", "conceptual", "boundary"}
 _VALID_SOURCE_TYPES = {"arxiv", "doi", "url", "agent"}
+_VALID_STATUS = {"pending", "resolved", "merged"}
 
 # Shared SELECT — canonical claim row + live source_count.
 _CLAIM_SELECT = """
@@ -168,6 +169,8 @@ async def list_claims(
     limit: int = Query(CLAIMS_DEFAULT_LIMIT, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
+    if status is not None and status not in _VALID_STATUS:
+        raise HTTPException(422, f"status must be one of {sorted(_VALID_STATUS)}")
     filters, params = [], []
     if status:
         filters.append("c.status = %s")

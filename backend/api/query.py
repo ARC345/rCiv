@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 from litellm import acompletion
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.config import settings
 from backend.constants import QUERY_DEFAULT_LIMIT
@@ -22,7 +22,7 @@ os.environ.setdefault("GROQ_API_KEY", settings.groq_api_key)
 
 class QueryRequest(BaseModel):
     query: str
-    limit: int = QUERY_DEFAULT_LIMIT
+    limit: int = Field(default=QUERY_DEFAULT_LIMIT, ge=1, le=100)
 
 
 class RankedClaim(BaseModel):

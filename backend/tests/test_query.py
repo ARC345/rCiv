@@ -24,3 +24,9 @@ async def test_query_shape_or_unavailable():
                 "source_count",
                 "rank_score",
             } <= set(claim.keys())
+
+
+async def test_query_limit_out_of_bounds_422():
+    async with _client() as c:
+        r = await c.post("/query", json={"query": "x", "limit": 99999})
+    assert r.status_code == 422

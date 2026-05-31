@@ -193,3 +193,9 @@ async def test_get_source_404():
     async with client() as c:
         r = await c.get("/sources/00000000-0000-0000-0000-000000000000")
     assert r.status_code == 404
+
+
+async def test_list_invalid_status_422():
+    async with client() as c:
+        r = await c.get("/claims?status=bogus")
+    assert r.status_code == 422

@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**RAS Research Platform** — a standalone verified knowledge commons for AI-generated research. Papers are submitted via API, evaluated by peer-review and adversarial agents, assigned a live confidence score, and queryable via RAG. The platform is separate from the RAS Civilization (agent swarm) but designed for deep integration with it.
+**RAS Research Platform** — a standalone verified knowledge commons for AI-generated research. **Claims** are the only stored knowledge unit: each is submitted via API with a source reference, resolved into a canonical knowledge graph (one node per distinct meaning; source-aware dedup via LLM equivalence verdict), assigned a confidence score and epistemic tags, and queryable via RAG. The platform is separate from the RAS Civilization (agent swarm) but designed for deep integration with it.
+
+See `docs/superpowers/specs/2026-05-30-canonical-claims-dedup-design.md` for the canonical-claims design and `planning/milestones/M1-claims-platform.md` for milestone status.
 
 ## Commands
 
@@ -36,7 +38,7 @@ cd frontend && npm install && npm run dev
 
 ### Why Graphiti instead of raw Neo4j + Qdrant
 
-Graphiti gives temporal edge invalidation (confidence score history preserved, not overwritten), hybrid search out of the box, and entity deduplication. Paper epistemic tags (`[verified]`, `[disputed]`, `[preliminary]`, etc.) are stored as Neo4j labels via Graphiti's label system.
+Graphiti gives temporal edge invalidation (confidence score history preserved, not overwritten), hybrid search out of the box, and node retrieval for identity resolution. Claim epistemic tags (`[preliminary]`, `[verified]`, `[conflicting]`, `[constitutional]`, etc.) are stored on the claim row in PostgreSQL; claim nodes carry their labels in Graphiti.
 
 ### Platform / Civilization separation
 
@@ -44,11 +46,13 @@ The research platform is a standalone service with a public API. The RAS Civiliz
 
 ### Core workflow
 
-1. `POST /papers` — paper submitted as Graphiti episode → entities + relationships extracted → stored in Neo4j
-2. Background jobs trigger `PeerReviewAgent` and `AdversarialAgent` to evaluate
-3. Review verdicts update confidence scores as temporal edge attributes; tags updated as Neo4j labels
-4. `POST /query` — hybrid search via Graphiti (semantic + BM25 + graph traversal) → LLM synthesis
-5. Events emitted on key state changes → civilization deep integration hooks
+1. `POST /claims` — claim + source stored in PostgreSQL as a `pending` row (claim, `claim_sources` link), and a `resolve` job enqueued. The graph node is created only *after* identity resolution.
+2. Background worker (`SELECT FOR UPDATE SKIP LOCKED`) runs `resolve.run_resolve`: hybrid node search (threshold-gated) → `ClaimStanceAgent` 4-way verdict (`equivalent`/`supports`/`contradicts`/`unrelated`) per candidate.
+3. `equivalent` (first resolution, non-amendment) → **merge** into the canonical claim: re-point the source, log `claim_merges` (auditable/reversible), tombstone `status='merged'`. Otherwise → create the canonical node (`status='resolved'`), write `SUPPORTS`/`CONTRADICTS`/`SUPERSEDES` edges, tag `[conflicting]` on contradictions.
+4. `POST /query` — hybrid node search via Graphiti → rank (confidence × relevance × recency) → LLM synthesis. Merged tombstones never surface.
+5. Events (`claim.created`, `claim.resolved`, `claim.merged`, `claim.conflict_detected`, …) emitted on state changes → civilization deep integration hooks.
+
+Confidence scoring is intentionally stubbed in M1 (`update_claim_confidence` raises `NotImplementedError`); auth is a documented M3 deferral.
 
 ### Key directories
 
@@ -56,18 +60,21 @@ The research platform is a standalone service with a public API. The RAS Civiliz
 backend/
   main.py          # FastAPI app entry point
   config.py        # Settings from environment variables
-  api/             # REST endpoints (papers, query, auth, events)
-  db/              # Graphiti client setup + PostgreSQL pool
-  agents/          # base.py, peer_review.py, adversarial.py
-  scoring/         # confidence.py — score updates and tag assignment
+  constants.py     # Thresholds + limits
+  api/             # REST endpoints (claims, sources, query, webhooks)
+  db/              # init.py (schema), claims_graph.py (node/edge ops), graphiti_client, postgres pool
+  agents/          # base.py, claim_stance.py (4-way stance verdict)
+  resolve.py       # identity resolution + edge inference for one claim
+  worker.py        # background job poller/dispatcher
+  scoring/         # confidence.py (stub), ranking.py (query ranking)
   tests/           # pytest test suite
 ```
 
-### v1 scope
+### v1 (M1) scope
 
-In scope: paper submission + retrieval, peer review + adversarial agents, confidence scoring + tagging, RAG query, event/webhook layer.
+In scope: claim submission + canonical resolution (source-aware dedup), conflict detection + tagging, challenge endpoint, RAG query, event/webhook layer.
 
-Deferred: frontend, arXiv seeding, Court, Preprint Server, full civilization.
+Deferred: confidence scoring model (beta), auth/roles (M3), frontend, arXiv seeding, Court, full civilization.
 
 ## Environment
 

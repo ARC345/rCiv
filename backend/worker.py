@@ -11,16 +11,6 @@ logger = logging.getLogger(__name__)
 _worker_task: asyncio.Task | None = None
 
 
-async def enqueue_resolve(claim_id: str, description: str = "") -> None:
-    pool = await get_pool()
-    async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO jobs (claim_id, job_type, description) VALUES (%s, 'resolve', %s)",
-            (claim_id, description),
-        )
-        await conn.commit()
-
-
 async def _claim_job():
     pool = await get_pool()
     async with pool.connection() as conn:
