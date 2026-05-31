@@ -51,5 +51,5 @@ class BaseAgent(ABC):
             raise AgentError(f"LLM returned invalid JSON: {e}") from e
 
     @abstractmethod
-    async def run(self, paper_id: str, **kwargs) -> dict:
+    async def run(self, **kwargs) -> dict:
         pass
