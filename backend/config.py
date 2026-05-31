@@ -25,17 +25,11 @@ class Settings(BaseSettings):
     graphiti_embed_model: str = "gemini-embedding-001"
     graphiti_embed_dim: int = 3072
 
-    # Verification worker
-    verification_workers: int = 2  # max concurrent verifications
-    verification_poll_interval: int = 10  # seconds between queue polls
-
-    # Claim extraction
-    claim_dedup_threshold: float = (
-        0.92  # cosine similarity above which a new claim is a duplicate
-    )
-    extraction_job_delay: float = (
-        7.0  # seconds between extraction jobs — stay under Gemini free tier 10 RPM
-    )
+    # Background worker
+    worker_concurrency: int = 2
+    worker_poll_interval: int = 10  # seconds between queue polls
+    resolve_job_delay: float = 2.0  # seconds between resolve jobs (rate-limit LLM)
+    resolve_top_k: int = 10  # candidate nodes retrieved per resolve
 
     # External APIs
     semantic_scholar_api_key: str = ""
