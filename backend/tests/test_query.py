@@ -16,6 +16,11 @@ async def test_query_shape_or_unavailable():
         assert {"query", "answer", "ranked_claims"} <= set(d.keys())
         assert isinstance(d["ranked_claims"], list)
         for claim in d["ranked_claims"]:
-            assert {"id", "text", "confidence", "source_count", "rank_score"} <= set(
-                claim.keys()
-            )
+            assert {
+                "id",
+                "text",
+                "claim_type",
+                "confidence",
+                "source_count",
+                "rank_score",
+            } <= set(claim.keys())

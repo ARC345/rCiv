@@ -1,5 +1,6 @@
 import logging
 import os
+import uuid
 
 from fastapi import APIRouter, HTTPException
 from litellm import acompletion
@@ -78,7 +79,9 @@ async def query_claims(request: QueryRequest):
                 },
             ],
         )
-        answer = resp.choices[0].message.content
+        # Provider may return None content (empty/tool completion); keep answer a str
+        # so the response model never fails validation (which would 500, not degrade).
+        answer = resp.choices[0].message.content or "No answer generated."
     except Exception as e:
         logger.error("query synthesis failed: %s", e)
         raise HTTPException(503, "LLM synthesis unavailable")
@@ -89,8 +92,19 @@ async def query_claims(request: QueryRequest):
 async def _rank_nodes(nodes, limit: int) -> list[RankedClaim]:
     """Map candidate claim NODES back to canonical PostgreSQL rows (resolved only — merged
     claims have no node and never appear), then rank by confidence * relevance * recency."""
-    claim_ids = [(n.attributes or {}).get("claim_id") for n in nodes]
-    claim_ids = [c for c in claim_ids if c]
+    # Keep only syntactically-valid UUID claim_ids — one malformed node would
+    # otherwise fail the whole `::uuid[]` cast and silently drop every result.
+    claim_ids = []
+    for n in nodes:
+        cid = (n.attributes or {}).get("claim_id")
+        if not cid:
+            continue
+        try:
+            uuid.UUID(str(cid))
+        except (ValueError, TypeError):
+            logger.warning("query: skipping node with non-uuid claim_id %r", cid)
+            continue
+        claim_ids.append(str(cid))
     if not claim_ids:
         return []
     # Per-node cosine isn't exposed by RRF; approximate relevance by retrieval position.
