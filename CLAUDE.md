@@ -69,6 +69,16 @@ In scope: paper submission + retrieval, peer review + adversarial agents, confid
 
 Deferred: frontend, arXiv seeding, Court, Preprint Server, full civilization.
 
+## Git Workflow
+
+- **Base branch:** `master` — all PRs target master
+- **Naming:** `feat/*`, `fix/*`, `refactor/*`, `docs/*`, `chore/*`
+- **PRs only** — never push directly to master. Every change goes through a PR for review.
+- **PR title:** `type: description` (e.g., `feat: add JWT auth`, `fix: resolve N+1 in papers query`)
+- **Commit messages:** Conventional commits (`type(scope): description`)
+- **Reviewer:** @ARC345 reviews all PRs before merge
+- **Merge method:** squash merge into master, delete branch after merge
+
 ## Environment
 
 Copy `.env.example` to `.env`. Key variables: Neo4j connection, PostgreSQL DSN, LLM API keys (Groq/Gemini), Ollama endpoint for embeddings.

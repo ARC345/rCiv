@@ -41,3 +41,10 @@ Thumbs.db
 node_modules/
 frontend/.next/
 frontend/out/
+
+# Git worktrees
+.worktrees/
+
+# Claude Code — personal overrides (keep shared settings.json tracked)
+.claude/CLAUDE.local.md
+.claude/settings.local.json
