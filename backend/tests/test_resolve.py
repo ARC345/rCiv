@@ -171,3 +171,33 @@ async def test_resolve_graphiti_unavailable_is_noop(db_available):
             ).fetchone()
         )[0]
     assert st == "pending"  # left for retry/challenge
+
+
+async def test_resolve_merged_tombstone_is_skipped(db_available):
+    """A re-delivered resolve job for a merged claim must NOT resurrect it
+    (no node creation, status stays 'merged') — guards the at-least-once path."""
+    from backend.resolve import run_resolve
+
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s = await _mk_source(conn, "https://ex.com/r-merged-skip")
+        cid = await _mk_claim(
+            conn, s, "Already-merged tombstone claim", status="merged"
+        )
+
+    add_node = AsyncMock(return_value="node-should-not-be-created")
+    g = _fake_graphiti([])
+    with (
+        patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)),
+        patch("backend.resolve.add_claim_node", new=add_node),
+    ):
+        await run_resolve(cid)  # must not raise, must be a no-op
+
+    add_node.assert_not_awaited()
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "SELECT status, graphiti_node_uuid FROM claims WHERE id=%s", (cid,)
+            )
+        ).fetchone()
+    assert row[0] == "merged" and row[1] is None

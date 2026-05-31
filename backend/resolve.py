@@ -53,6 +53,12 @@ async def run_resolve(claim_id: str) -> None:
             logger.error("resolve: claim %s not found", claim_id)
             return
         text, claim_type, confidence, status, node_uuid, supersedes_id = row
+        # A merged claim is a terminal tombstone — never re-resolve it. Re-running
+        # (e.g. a re-delivered job under at-least-once semantics) would otherwise
+        # create a node and flip status back to 'resolved', resurrecting the merge.
+        if status == "merged":
+            logger.info("resolve: claim %s is merged (tombstone) — skipping", claim_id)
+            return
         src = await (
             await conn.execute(
                 "SELECT source_id FROM claim_sources WHERE claim_id=%s ORDER BY created_at LIMIT 1",
