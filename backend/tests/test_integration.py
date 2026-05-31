@@ -134,7 +134,8 @@ async def test_conflicting_tag_filterable(db_available):
     async with pool.connection() as conn:
         s = await (
             await conn.execute(
-                "INSERT INTO sources (url, source_type) VALUES (%s,'url') RETURNING id",
+                "INSERT INTO sources (url, source_type) VALUES (%s,'url') "
+                "ON CONFLICT (url) DO UPDATE SET url=EXCLUDED.url RETURNING id",
                 ("https://ex.com/int-conf",),
             )
         ).fetchone()
