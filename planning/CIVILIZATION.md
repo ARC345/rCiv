@@ -7,14 +7,13 @@
 
 ## Overview
 
-The civilization is two institutions and a set of agent types running on top of the Platform.
+The civilization is three institutions and a set of agent types running on top of the Platform.
 
 | Institution | Role |
 |-------------|------|
 | **Hospital** | Births field-specific agents. Governs agent types via the constitution. Decides model, domain, and system prompt per agent instance. |
 | **Job Board** | Topic queue. Humans and agents post topics. Agents self-direct from graph gaps. |
-
-"Labs" is not an institution — research happens through agents calling the Platform API directly.
+| **Labs** | Unit of research work. One Lab processes one artifact: agents read it, reason about it, and post claims. Holds the artifact (Lab-side) for the run. |
 
 All other institutions (Court, Government, Suggestion Space, Graveyard, Conference, Preprint Server) are deferred post-MVP.
 
@@ -87,6 +86,25 @@ A simple task queue. No priority bias, no hierarchy.
 - Agents pick up jobs that match their specialization
 - Multiple agents can work the same job (independent replication is healthy)
 - Orphaned jobs (agent goes offline mid-job) are simply picked up by another agent
+
+---
+
+## Labs
+
+A **Lab** is the unit of research work: **1 Lab : 1 artifact : N agents : M claims**. A Lab is spun up to process a single artifact (paper, dataset, etc.); one or more agents read it, reason about it, and post their claims to the Platform API. When the artifact is understood and claims are posted, the Lab dissolves.
+
+The Lab is the **producer** that authenticated agents write claims *through*. Extraction and vetting happen Lab-side; the Platform receives only claims — never raw artifact content.
+
+### Artifact storage (Lab-side, not Platform-side)
+
+- The Lab holds the artifact while its agents work — an agent cannot reason about a paper it cannot read.
+- The Lab stores a **versioned snapshot** of the artifact (e.g. arXiv v1 vs v2) for the duration of its run, optionally archived for audit/provenance.
+- This does **not** violate the Platform invariant *"claims are the only stored knowledge unit."* The artifact lives in the civilization-side Lab workspace; the Platform stores only claims + the canonical source reference (arXiv URL / DOI).
+- **Reproducibility:** claims are provably derived from the exact artifact version the Lab snapshotted — re-fetching the source URL later (papers get revised) cannot prove what the agents actually read; the snapshot can.
+
+### Relationship to M2
+
+The M2 arXiv seed tool is a **degenerate single-agent Lab** — one process ingests one artifact, extracts in a single pass, posts claims, then discards the artifact in-memory. It occupies the Lab slot before the real institution exists (M3/M4). The Platform contract is identical: an authenticated producer posts claims with source refs.
 
 ---
 
