@@ -3,6 +3,7 @@
 The `arxiv` package handles pagination and politeness pacing; we sort by
 submission date (newest first) — "most recent N in category" is the M2 seed set.
 """
+
 import logging
 import re
 
@@ -38,7 +39,9 @@ def discover(domain: str, count: int, client=None) -> list[dict]:
                 "authors": [a.name for a in result.authors],
                 "abstract": result.summary,
                 "abs_url": f"https://arxiv.org/abs/{arxiv_id}",
-                "date": result.published.date().isoformat() if result.published else None,
+                "date": result.published.date().isoformat()
+                if result.published
+                else None,
             }
         )
     logger.info("discovered %d papers for cat:%s", len(papers), domain)

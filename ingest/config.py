@@ -3,6 +3,7 @@
 The ingester is a Platform *client* (a degenerate single-agent Lab) — it must
 never import backend.*; all settings come from the environment / .env.
 """
+
 import os
 
 from dotenv import load_dotenv

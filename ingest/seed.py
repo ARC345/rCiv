@@ -6,6 +6,7 @@ resolver's job — this tool deliberately submits duplicates.
 
 Run: pixi run seed -- --domain cs.AI --count 500
 """
+
 import argparse
 import asyncio
 import logging

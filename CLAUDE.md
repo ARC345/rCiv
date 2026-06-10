@@ -17,6 +17,7 @@ pixi install && pixi run install   # Install deps, copy .env, configure git hook
 # Development
 pixi run dev              # Start FastAPI server (uvicorn, port 8000, hot-reload)
 pixi run test             # Run pytest
+pixi run seed -- --domain cs.AI --count 500   # M2 arXiv claim seeding (needs dev server up)
 
 # Infrastructure
 docker compose up -d      # Start Neo4j + PostgreSQL
@@ -68,6 +69,9 @@ backend/
   worker.py        # background job poller/dispatcher
   scoring/         # confidence.py (stub), ranking.py (query ranking)
   tests/           # pytest test suite
+ingest/            # M2 producer-side seed tool (no backend imports; HTTP-only seam)
+  arxiv.py         # discovery (Atom API); body.py (ar5iv), chunk.py, extract.py (LLM)
+  client.py        # PlatformClient; seed.py = orchestrator/CLI
 ```
 
 ### v1 (M1) scope

@@ -1,4 +1,5 @@
 """HTTP client for the Platform public API — the ingester's only seam to the backend."""
+
 import logging
 
 import httpx
@@ -10,7 +11,9 @@ logger = logging.getLogger(__name__)
 
 class PlatformClient:
     def __init__(self, base_url: str = API_BASE, transport=None):
-        self._http = httpx.AsyncClient(base_url=base_url, timeout=30, transport=transport)
+        self._http = httpx.AsyncClient(
+            base_url=base_url, timeout=30, transport=transport
+        )
 
     async def aclose(self) -> None:
         await self._http.aclose()

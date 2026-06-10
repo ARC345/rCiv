@@ -4,6 +4,7 @@ Returns [{section_title, text}] preserving top-level <section class="ltx_section
 boundaries (nested subsections stay inside their parent's text), or None when the
 paper has no usable render — caller falls back to abstract-only.
 """
+
 import logging
 import re
 
@@ -14,7 +15,16 @@ from ingest.config import AR5IV_BASE
 
 logger = logging.getLogger(__name__)
 
-_STRIP_TAGS = ("script", "style", "nav", "figure", "figcaption", "math", "table", "cite")
+_STRIP_TAGS = (
+    "script",
+    "style",
+    "nav",
+    "figure",
+    "figcaption",
+    "math",
+    "table",
+    "cite",
+)
 _STRIP_CLASSES = (
     "ltx_bibliography",
     "ltx_page_footer",

@@ -6,7 +6,9 @@ from ingest.client import PlatformClient
 
 
 def _client_with(handler):
-    return PlatformClient(base_url="http://test", transport=httpx.MockTransport(handler))
+    return PlatformClient(
+        base_url="http://test", transport=httpx.MockTransport(handler)
+    )
 
 
 async def test_health_ok():
@@ -25,7 +27,9 @@ async def test_health_down():
 
 
 async def test_source_already_seeded_true():
-    c = _client_with(lambda req: httpx.Response(200, json={"claim_count": 3, "url": "u"}))
+    c = _client_with(
+        lambda req: httpx.Response(200, json={"claim_count": 3, "url": "u"})
+    )
     assert await c.source_already_seeded("https://arxiv.org/abs/1") is True
     await c.aclose()
 

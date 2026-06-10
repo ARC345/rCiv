@@ -1,4 +1,5 @@
 """Sections → extraction chunks under a token budget. Abstract is always chunk 0."""
+
 from ingest.config import CHUNK_TOKEN_BUDGET
 
 
