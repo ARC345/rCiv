@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient, ASGITransport
 from backend.main import app
@@ -199,3 +201,22 @@ async def test_list_invalid_status_422():
     async with client() as c:
         r = await c.get("/claims?status=bogus")
     assert r.status_code == 422
+
+
+async def test_source_lookup_by_url():
+    url = f"https://arxiv.org/abs/m2-lookup-{uuid4().hex[:8]}"  # unique per run (shared session DB)
+    async with client() as c:
+        r = await c.post("/claims", json={**BASE, "source_url": url})
+        assert r.status_code == 201
+        r = await c.get("/sources", params={"url": url})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["url"] == url
+    assert d["source_type"] == "arxiv"
+    assert d["claim_count"] == 1
+
+
+async def test_source_lookup_unknown_url_404():
+    async with client() as c:
+        r = await c.get("/sources", params={"url": "https://arxiv.org/abs/m2-nope"})
+    assert r.status_code == 404
