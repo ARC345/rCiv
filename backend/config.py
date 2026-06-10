@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     # LLM API keys
     groq_api_key: str = ""
     gemini_api_key: str = ""
+    deepseek_api_key: str = ""
 
     # Agent LLM (via LiteLLM — used by BaseAgent and RAG query synthesis)
     llm_model: str = "gemini/gemini-2.5-flash"
