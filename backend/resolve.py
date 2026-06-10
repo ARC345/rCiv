@@ -86,13 +86,13 @@ async def run_resolve(claim_id: str) -> None:
 
     # 2. stance per candidate
     agent = ClaimStanceAgent()
-    verdicts = []  # (cand_claim_id, cand_node_uuid, stance)
+    verdicts = []  # (cand_claim_id, cand_node_uuid, stance, cand_text)
     for node in candidates:
         cand_claim_id = (node.attributes or {}).get("claim_id")
         if cand_claim_id == claim_id:
             continue
         stance = await agent.run(claim_a=text, claim_b=node.name)
-        verdicts.append((cand_claim_id, str(node.uuid), stance))
+        verdicts.append((cand_claim_id, str(node.uuid), stance, node.name))
 
     # 3. equivalence merge — pending first-resolution only, never for amendments
     if is_first and supersedes_id is None:
@@ -144,23 +144,41 @@ async def run_resolve(claim_id: str) -> None:
         async with pool.connection() as conn:
             old = await (
                 await conn.execute(
-                    "SELECT graphiti_node_uuid FROM claims WHERE id=%s",
+                    "SELECT graphiti_node_uuid, text FROM claims WHERE id=%s",
                     (supersedes_id,),
                 )
             ).fetchone()
         if old and old[0]:
-            await add_stance_edge(graphiti, node_uuid, str(old[0]), "supersedes")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                str(old[0]),
+                "supersedes",
+                fact=f'"{text}" supersedes "{old[1]}"',
+            )
             await _emit(
                 "claim.superseded",
                 {"new_claim_id": claim_id, "superseded_claim_id": str(supersedes_id)},
             )
 
     # inferred SUPPORTS / CONTRADICTS edges
-    for cand_claim_id, cand_uuid, stance in verdicts:
+    for cand_claim_id, cand_uuid, stance, cand_text in verdicts:
         if stance == "supports":
-            await add_stance_edge(graphiti, node_uuid, cand_uuid, "supports")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                cand_uuid,
+                "supports",
+                fact=f'"{text}" supports "{cand_text}"',
+            )
         elif stance == "contradicts":
-            await add_stance_edge(graphiti, node_uuid, cand_uuid, "contradicts")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                cand_uuid,
+                "contradicts",
+                fact=f'"{text}" contradicts "{cand_text}"',
+            )
             await _tag_conflicting(pool, claim_id, cand_uuid)
             await _emit(
                 "claim.conflict_detected",

@@ -73,16 +73,50 @@ async def test_add_stance_edge_contradicts(monkeypatch):
     g = _mock_graphiti()
     captured = {}
 
+    async def fake_gen(self, embedder):
+        captured["embedded"] = True
+
     async def fake_save(self, driver):
+        # Neo4j writes the fact vector unconditionally — embedding MUST precede save
+        captured["embedded_before_save"] = captured.get("embedded", False)
         captured["name"] = self.name
         captured["src"] = self.source_node_uuid
         captured["tgt"] = self.target_node_uuid
 
+    monkeypatch.setattr(
+        "backend.db.claims_graph.EntityEdge.generate_embedding", fake_gen
+    )
     monkeypatch.setattr("backend.db.claims_graph.EntityEdge.save", fake_save)
     ok = await add_stance_edge(g, "uuid-a", "uuid-b", "contradicts")
     assert ok is True
+    assert captured["embedded_before_save"] is True
     assert captured["name"] == "CONTRADICTS"
     assert captured["src"] == "uuid-a" and captured["tgt"] == "uuid-b"
+
+
+async def test_add_stance_edge_fact_uses_claim_texts(monkeypatch):
+    g = _mock_graphiti()
+    captured = {}
+
+    async def fake_gen(self, embedder):
+        pass
+
+    async def fake_save(self, driver):
+        captured["fact"] = self.fact
+
+    monkeypatch.setattr(
+        "backend.db.claims_graph.EntityEdge.generate_embedding", fake_gen
+    )
+    monkeypatch.setattr("backend.db.claims_graph.EntityEdge.save", fake_save)
+    ok = await add_stance_edge(
+        g,
+        "uuid-a",
+        "uuid-b",
+        "supports",
+        fact='"Claim A text" supports "Claim B text"',
+    )
+    assert ok is True
+    assert captured["fact"] == '"Claim A text" supports "Claim B text"'
 
 
 async def test_add_stance_edge_unknown_stance_returns_false(monkeypatch):
