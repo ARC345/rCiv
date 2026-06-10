@@ -50,3 +50,15 @@
 ## Dependencies
 
 - M1 complete (`POST /claims` API exists)
+
+---
+
+## Deferred to production seed (MVP)
+
+- **Extraction provenance** — persist `claim_sources.section_title` (which chunk a claim
+  came from; the seeder already has it at submit time) and `extraction_scope`
+  (`abstract` | `full_body`) on the source row. Not retrofitted in the dev seed because
+  100% of the 2026-06-10 run was abstract-only (papers too new for ar5iv) — the marker
+  would distinguish nothing. Also unlocks **top-up re-seeding**: find `abstract`-scope
+  sources whose ar5iv render has since appeared and re-extract the body (lifts the
+  documented all-or-nothing idempotency limitation).
