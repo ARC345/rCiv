@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     # Agent LLM (via LiteLLM — used by BaseAgent and RAG query synthesis)
     llm_model: str = "gemini/gemini-2.5-flash"
 
+    # Merge confirmation (second-stage equivalence check before tombstoning).
+    # Deliberately a DIFFERENT, stronger model than llm_model: cross-model
+    # agreement de-correlates judge errors, and merges are rare enough (~2% of
+    # stance verdicts) that per-call cost is irrelevant.
+    merge_confirm_model: str = "deepseek/deepseek-v4-pro"
+
     # Graphiti LLM (entity extraction — needs high token limits)
     graphiti_llm_model: str = "gemini-2.5-flash-lite"
     graphiti_llm_fallback_model: str = "gemini-2.5-flash"
