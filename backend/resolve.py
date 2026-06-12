@@ -12,6 +12,7 @@ import logging
 from graphiti_core.search.search_config_recipes import NODE_HYBRID_SEARCH_RRF
 
 from backend.agents.claim_stance import ClaimStanceAgent
+from backend.agents.merge_confirm import MergeConfirmAgent
 from backend.config import settings
 from backend.constants import STANCE_SIMILARITY_THRESHOLD
 from backend.db.claims_graph import add_claim_node, add_stance_edge
@@ -19,6 +20,12 @@ from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 
 logger = logging.getLogger(__name__)
+
+
+class ResolveInfraError(Exception):
+    """Infrastructure failure (graph/embedder down) — the claim is untouched and
+    the job must be marked failed, NOT completed. Silent completion hid 2,675
+    unresolved claims when the embedding quota ran out (2026-06-10)."""
 
 
 def _node_search_config(top_k: int):
@@ -37,6 +44,26 @@ async def _emit(event, payload):
         await emit(event, payload)
     except Exception:
         pass
+
+
+def _source_label(title, url) -> str:
+    return f"{title} — {url}" if title else str(url)
+
+
+async def _candidate_source_labels(pool, claim_ids: list[str]) -> dict[str, str]:
+    """First source per candidate claim, as 'title — url' judging context."""
+    if not claim_ids:
+        return {}
+    async with pool.connection() as conn:
+        rows = await (
+            await conn.execute(
+                "SELECT DISTINCT ON (cs.claim_id) cs.claim_id, s.title, s.url "
+                "FROM claim_sources cs JOIN sources s ON s.id = cs.source_id "
+                "WHERE cs.claim_id = ANY(%s) ORDER BY cs.claim_id, cs.created_at",
+                (claim_ids,),
+            )
+        ).fetchall()
+    return {str(r[0]): _source_label(r[1], r[2]) for r in rows}
 
 
 async def run_resolve(claim_id: str) -> None:
@@ -61,11 +88,14 @@ async def run_resolve(claim_id: str) -> None:
             return
         src = await (
             await conn.execute(
-                "SELECT source_id FROM claim_sources WHERE claim_id=%s ORDER BY created_at LIMIT 1",
+                "SELECT cs.source_id, s.title, s.url FROM claim_sources cs "
+                "JOIN sources s ON s.id = cs.source_id "
+                "WHERE cs.claim_id=%s ORDER BY cs.created_at LIMIT 1",
                 (claim_id,),
             )
         ).fetchone()
         source_id = str(src[0]) if src else None
+        source_label = _source_label(src[1], src[2]) if src else None
 
     is_first = status == "pending"
 
@@ -79,39 +109,79 @@ async def run_resolve(claim_id: str) -> None:
         )
         candidates = list(getattr(results, "nodes", []))
     except Exception as e:
-        logger.warning(
-            "resolve: graphiti unavailable for %s: %s — leaving pending", claim_id, e
-        )
-        return
+        logger.warning("resolve: graphiti unavailable for %s: %s", claim_id, e)
+        raise ResolveInfraError(f"graph search unavailable for {claim_id}: {e}") from e
 
-    # 2. stance per candidate
+    # 2. stance per candidate (with source context for the judge)
+    cand_sources = await _candidate_source_labels(
+        pool, [(n.attributes or {}).get("claim_id") for n in candidates]
+    )
     agent = ClaimStanceAgent()
-    verdicts = []  # (cand_claim_id, cand_node_uuid, stance)
+    verdicts = []  # (cand_claim_id, cand_node_uuid, stance, cand_text, cand_type)
     for node in candidates:
-        cand_claim_id = (node.attributes or {}).get("claim_id")
+        attrs = node.attributes or {}
+        cand_claim_id = attrs.get("claim_id")
         if cand_claim_id == claim_id:
             continue
-        stance = await agent.run(claim_a=text, claim_b=node.name)
-        verdicts.append((cand_claim_id, str(node.uuid), stance))
+        stance = await agent.run(
+            claim_a=text,
+            claim_b=node.name,
+            source_a=source_label,
+            source_b=cand_sources.get(cand_claim_id),
+        )
+        verdicts.append(
+            (cand_claim_id, str(node.uuid), stance, node.name, attrs.get("claim_type"))
+        )
 
-    # 3. equivalence merge — pending first-resolution only, never for amendments
+    # 3. equivalence merge — pending first-resolution only, never for amendments.
+    # Tombstoning is guarded twice: a structural claim_type match, then a
+    # second-opinion interchangeability check on a stronger model. A rejected
+    # equivalence downgrades to a SUPPORTS edge (information preserved) — wrong
+    # merges are silent corruption, missed merges are visible clutter.
     if is_first and supersedes_id is None:
         equiv = next((v for v in verdicts if v[2] == "equivalent"), None)
         if equiv:
-            into_id = equiv[0]
-            await _merge(
-                pool, from_id=claim_id, into_id=into_id, model=settings.llm_model
+            into_id, _, _, cand_text, cand_type = equiv
+            confirmed = False
+            if cand_type == claim_type:
+                confirmed = await MergeConfirmAgent().run(
+                    claim_a=text,
+                    claim_b=cand_text,
+                    source_a=source_label,
+                    source_b=cand_sources.get(into_id),
+                )
+            else:
+                logger.info(
+                    "resolve: merge blocked by claim_type guard (%s vs %s) for %s",
+                    claim_type,
+                    cand_type,
+                    claim_id,
+                )
+            if confirmed:
+                await _merge(
+                    pool,
+                    from_id=claim_id,
+                    into_id=into_id,
+                    model=settings.merge_confirm_model,
+                )
+                await _emit(
+                    "claim.merged",
+                    {
+                        "from": claim_id,
+                        "into": into_id,
+                        "source_id": source_id,
+                        "verdict": "equivalent",
+                    },
+                )
+                return
+            logger.info(
+                "resolve: equivalence not confirmed for %s — downgrading to supports",
+                claim_id,
             )
-            await _emit(
-                "claim.merged",
-                {
-                    "from": claim_id,
-                    "into": into_id,
-                    "source_id": source_id,
-                    "verdict": "equivalent",
-                },
-            )
-            return
+            verdicts = [
+                (cid, uuid, "supports" if st == "equivalent" else st, ct, cty)
+                for cid, uuid, st, ct, cty in verdicts
+            ]
 
     # 4. canonical branch — create node if absent
     if not node_uuid:
@@ -134,33 +204,48 @@ async def run_resolve(claim_id: str) -> None:
                 {"claim_id": claim_id, "graphiti_node_uuid": node_uuid},
             )
         else:
-            logger.warning(
-                "resolve: node creation failed for %s — leaving pending", claim_id
-            )
-            return
+            raise ResolveInfraError(f"node creation failed for {claim_id}")
 
     # explicit SUPERSEDES edge for amendments
     if supersedes_id:
         async with pool.connection() as conn:
             old = await (
                 await conn.execute(
-                    "SELECT graphiti_node_uuid FROM claims WHERE id=%s",
+                    "SELECT graphiti_node_uuid, text FROM claims WHERE id=%s",
                     (supersedes_id,),
                 )
             ).fetchone()
         if old and old[0]:
-            await add_stance_edge(graphiti, node_uuid, str(old[0]), "supersedes")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                str(old[0]),
+                "supersedes",
+                fact=f'"{text}" supersedes "{old[1]}"',
+            )
             await _emit(
                 "claim.superseded",
                 {"new_claim_id": claim_id, "superseded_claim_id": str(supersedes_id)},
             )
 
     # inferred SUPPORTS / CONTRADICTS edges
-    for cand_claim_id, cand_uuid, stance in verdicts:
+    for cand_claim_id, cand_uuid, stance, cand_text, _cand_type in verdicts:
         if stance == "supports":
-            await add_stance_edge(graphiti, node_uuid, cand_uuid, "supports")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                cand_uuid,
+                "supports",
+                fact=f'"{text}" supports "{cand_text}"',
+            )
         elif stance == "contradicts":
-            await add_stance_edge(graphiti, node_uuid, cand_uuid, "contradicts")
+            await add_stance_edge(
+                graphiti,
+                node_uuid,
+                cand_uuid,
+                "contradicts",
+                fact=f'"{text}" contradicts "{cand_text}"',
+            )
             await _tag_conflicting(pool, claim_id, cand_uuid)
             await _emit(
                 "claim.conflict_detected",

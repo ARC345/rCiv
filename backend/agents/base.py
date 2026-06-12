@@ -17,8 +17,9 @@ class AgentError(Exception):
 class BaseAgent(ABC):
     def __init__(self):
         self.model = settings.llm_model
-        # LiteLLM reads GROQ_API_KEY from environment
+        # LiteLLM reads provider keys from environment
         os.environ.setdefault("GROQ_API_KEY", settings.groq_api_key)
+        os.environ.setdefault("DEEPSEEK_API_KEY", settings.deepseek_api_key)
 
     async def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
         try:

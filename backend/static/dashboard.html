@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAS · Telemetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;600&family=Spectral:ital,wght@0,500;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:        #0c0e0d;
+    --panel:      #111514;
+    --line:       #232b28;
+    --text:       #c7d4cd;
+    --dim:        #5d6f66;
+    --phosphor:   #7ce38b;
+    --amber:      #ffb454;
+    --alert:      #ff6b6b;
+    --serif:      "Spectral", Georgia, serif;
+    --mono:       "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    padding: 2.2rem clamp(1rem, 4vw, 3.5rem);
+    /* faint scanlines — instrument glass */
+    background-image: repeating-linear-gradient(
+      0deg, transparent 0 2px, rgba(124, 227, 139, 0.018) 2px 4px);
+  }
+
+  header {
+    display: flex; align-items: baseline; gap: 1.2rem; flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 1rem; margin-bottom: 1.8rem;
+  }
+  h1 {
+    font-family: var(--serif); font-weight: 500; font-size: 1.7rem;
+    letter-spacing: 0.01em; color: #e9f1ec;
+  }
+  h1 em { font-style: italic; color: var(--amber); }
+  .sub { color: var(--dim); font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; }
+  #beat {
+    margin-left: auto; display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.72rem; color: var(--dim); letter-spacing: 0.1em;
+  }
+  #dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--phosphor); box-shadow: 0 0 8px var(--phosphor);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  #dot.down { background: var(--alert); box-shadow: 0 0 8px var(--alert); animation: none; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+
+  .grid {
+    display: grid; gap: 1px; background: var(--line);
+    border: 1px solid var(--line);
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+  .cell {
+    background: var(--panel); padding: 1.1rem 1.2rem 1rem;
+    opacity: 0; transform: translateY(6px);
+    animation: rise 0.5s ease forwards;
+  }
+  .cell:nth-child(2) { animation-delay: 0.05s } .cell:nth-child(3) { animation-delay: 0.1s }
+  .cell:nth-child(4) { animation-delay: 0.15s } .cell:nth-child(5) { animation-delay: 0.2s }
+  .cell:nth-child(6) { animation-delay: 0.25s } .cell:nth-child(7) { animation-delay: 0.3s }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+
+  .label { font-size: 0.66rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
+  .num {
+    font-size: 2.1rem; font-weight: 300; line-height: 1.25;
+    font-variant-numeric: tabular-nums; color: #eef5f0;
+  }
+  .num.glow  { color: var(--phosphor); }
+  .num.amber { color: var(--amber); }
+  .num.alert { color: var(--alert); }
+  .note { font-size: 0.7rem; color: var(--dim); margin-top: 0.15rem; min-height: 1em; }
+
+  section { margin-top: 1.8rem; }
+  h2 {
+    font-family: var(--serif); font-style: italic; font-weight: 400;
+    font-size: 0.95rem; color: var(--dim); margin-bottom: 0.7rem;
+  }
+  .bars { display: grid; gap: 0.45rem; }
+  .bar { display: grid; grid-template-columns: 9.5rem 1fr 4.5rem; gap: 0.8rem; align-items: center; font-size: 0.74rem; }
+  .bar .k { color: var(--dim); text-align: right; }
+  .bar .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .track { height: 10px; background: #161b19; border: 1px solid var(--line); }
+  .fill  { height: 100%; background: var(--phosphor); opacity: 0.75; transition: width 0.6s ease; }
+  .fill.amber { background: var(--amber); }
+  .fill.alert { background: var(--alert); }
+  .fill.dim   { background: var(--dim); }
+
+  #spark { width: 100%; height: 72px; display: block; background: var(--panel); border: 1px solid var(--line); }
+  .sparkmeta { display: flex; justify-content: space-between; font-size: 0.68rem; color: var(--dim); margin-top: 0.35rem; }
+
+  footer { margin-top: 2.2rem; font-size: 0.66rem; color: var(--dim); letter-spacing: 0.1em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RAS <em>telemetry</em></h1>
+  <span class="sub">verified knowledge commons — live</span>
+  <span id="beat"><span id="dot"></span><span id="beat-text">connecting…</span></span>
+</header>
+
+<div class="grid" id="cards">
+  <div class="cell"><div class="label">canonical claims</div><div class="num glow" id="c-total">—</div><div class="note" id="c-note"></div></div>
+  <div class="cell"><div class="label">merged (dedup)</div><div class="num" id="c-merges">—</div><div class="note">tombstones, reversible</div></div>
+  <div class="cell"><div class="label">conflicts</div><div class="num amber" id="c-conf">—</div><div class="note">[conflicting] tagged</div></div>
+  <div class="cell"><div class="label">queue</div><div class="num" id="c-queue">—</div><div class="note" id="c-eta"></div></div>
+  <div class="cell"><div class="label">sources</div><div class="num" id="c-sources">—</div><div class="note" id="c-src-note"></div></div>
+  <div class="cell"><div class="label">graph nodes</div><div class="num" id="c-nodes">—</div><div class="note" id="c-edges"></div></div>
+</div>
+
+<section>
+  <h2>resolve queue — pending over time</h2>
+  <canvas id="spark" width="1200" height="72"></canvas>
+  <div class="sparkmeta"><span id="s-rate">—</span><span id="s-window">last 10 min</span></div>
+</section>
+
+<section>
+  <h2>claims by status</h2>
+  <div class="bars" id="bars-status"></div>
+</section>
+
+<section>
+  <h2>claims by type</h2>
+  <div class="bars" id="bars-type"></div>
+</section>
+
+<footer id="stamp">RAS RESEARCH PLATFORM — /stats · refresh 3s</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("en-US");
+const history = [];           // [t, pending]
+const MAXPTS = 200;           // 200 × 3s = 10 min
+
+const STATUS_COLOR = { pending: "amber", resolved: "", merged: "dim" };
+
+function bars(el, counts, colorFor) {
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  el.innerHTML = entries.map(([k, v]) => `
+    <div class="bar">
+      <span class="k">${k}</span>
+      <span class="track"><span class="fill ${colorFor(k)}" style="width:${(100 * v / max).toFixed(1)}%"></span></span>
+      <span class="v">${fmt(v)}</span>
+    </div>`).join("");
+}
+
+function sparkline() {
+  const cv = $("spark"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (history.length < 2) return;
+  const vals = history.map(([, p]) => p);
+  const max = Math.max(...vals, 1), pad = 6;
+  ctx.beginPath();
+  history.forEach(([, p], i) => {
+    const x = pad + i * (cv.width - 2 * pad) / (MAXPTS - 1);
+    const y = cv.height - pad - (p / max) * (cv.height - 2 * pad);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = "#ffb454"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.lineTo(pad + (history.length - 1) * (cv.width - 2 * pad) / (MAXPTS - 1), cv.height - pad);
+  ctx.lineTo(pad, cv.height - pad); ctx.closePath();
+  ctx.fillStyle = "rgba(255,180,84,0.07)"; ctx.fill();
+}
+
+function drainRate() {
+  if (history.length < 5) return null;
+  const [t0, p0] = history[Math.max(0, history.length - 20)];
+  const [t1, p1] = history[history.length - 1];
+  const dt = (t1 - t0) / 60000;
+  return dt > 0 ? (p0 - p1) / dt : null;   // jobs/min, negative = growing
+}
+
+async function tick() {
+  let d;
+  try {
+    d = await (await fetch("/stats")).json();
+    $("dot").classList.remove("down");
+    $("beat-text").textContent = "live · " + new Date().toLocaleTimeString();
+  } catch {
+    $("dot").classList.add("down");
+    $("beat-text").textContent = "api unreachable";
+    return;
+  }
+
+  const pending = (d.jobs.pending || 0) + (d.jobs.running || 0);
+  history.push([Date.now(), pending]);
+  if (history.length > MAXPTS) history.shift();
+
+  $("c-total").textContent = fmt(d.claims.total);
+  $("c-note").textContent  = fmt(d.claims.arxiv_seed) + " arxiv-seed";
+  $("c-merges").textContent = fmt(d.merges);
+  $("c-conf").textContent  = fmt(d.claims.conflicting);
+  $("c-queue").textContent = fmt(pending);
+  $("c-queue").className   = "num" + (pending > 0 ? " amber" : " glow");
+  $("c-sources").textContent = fmt(d.sources.total);
+  $("c-src-note").textContent = fmt(d.sources.arxiv) + " arxiv";
+
+  if (d.graph) {
+    $("c-nodes").textContent = fmt(d.graph.nodes);
+    $("c-edges").textContent = Object.entries(d.graph.edges)
+      .map(([k, v]) => `${v} ${k.toLowerCase()}`).join(" · ") || "no edges yet";
+  } else {
+    $("c-nodes").textContent = "—";
+    $("c-edges").textContent = "neo4j unreachable";
+  }
+
+  const rate = drainRate();
+  $("s-rate").textContent = rate === null ? "measuring drain rate…"
+    : rate > 0 ? `draining ${rate.toFixed(1)} jobs/min · ETA ${pending && rate ? Math.ceil(pending / rate) + " min" : "—"}`
+    : rate < 0 ? `growing ${(-rate).toFixed(1)} jobs/min` : "steady";
+  $("c-eta").textContent = $("s-rate").textContent;
+
+  bars($("bars-status"), d.claims.by_status, (k) => STATUS_COLOR[k] ?? "");
+  bars($("bars-type"),   d.claims.by_type,   () => "");
+  sparkline();
+}
+
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

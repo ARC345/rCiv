@@ -9,9 +9,13 @@ _SYSTEM_PROMPT = """\
 You assess the logical relationship between two scientific claims, A and B.
 
 Return JSON with one field "stance", one of:
-- "equivalent": A and B assert the same thing (same quantity, same direction, same scope).
-  Be strict — "improves X by 5%" and "improves X by 50%" are NOT equivalent.
-- "supports": distinct claims that corroborate or agree.
+- "equivalent": A and B are INTERCHANGEABLE — a careful reader learns nothing
+  from A that they could not learn from B, and vice versa. If either claim
+  contains any information absent from the other (a subject, a method or model
+  name, a quantity, a dataset, a condition, a qualifier), they are NOT
+  equivalent. If unsure between "equivalent" and "supports", answer "supports".
+- "supports": distinct claims that corroborate or agree — including a mechanism
+  and the property it produces, or a summary and its specifics.
 - "contradicts": claims that make opposing assertions about the same thing.
 - "unrelated": different topics.
 
@@ -22,13 +26,21 @@ Respond with valid JSON only, no prose, no markdown:
 
 class ClaimStanceAgent(BaseAgent):
     async def run(self, **kwargs) -> str:
-        """Return one of equivalent|supports|contradicts|unrelated. Defaults to 'unrelated' on any failure."""
+        """Return one of equivalent|supports|contradicts|unrelated. Defaults to 'unrelated' on any failure.
+
+        Optional source_a/source_b (paper title — url) are included as judging context."""
         claim_a = kwargs.get("claim_a", "")
         claim_b = kwargs.get("claim_b", "")
+        source_a = kwargs.get("source_a")
+        source_b = kwargs.get("source_b")
+        lines = [f'Claim A: "{claim_a}"']
+        if source_a:
+            lines.append(f"Source of A: {source_a}")
+        lines.append(f'Claim B: "{claim_b}"')
+        if source_b:
+            lines.append(f"Source of B: {source_b}")
         try:
-            result = await self._call_llm_json(
-                _SYSTEM_PROMPT, f'Claim A: "{claim_a}"\nClaim B: "{claim_b}"'
-            )
+            result = await self._call_llm_json(_SYSTEM_PROMPT, "\n".join(lines))
             stance = result.get("stance", "unrelated")
             if stance not in _VALID:
                 logger.warning("Invalid stance %r — defaulting to unrelated", stance)

@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-01
 **Milestone:** `planning/milestones/M2-arxiv-extraction.md`
-**Status:** Design — pending implementation plan
+**Status:** Implemented (T7 full seed pending) — plan: `docs/superpowers/plans/2026-06-10-m2-arxiv-ingest.md`
 
 ---
 

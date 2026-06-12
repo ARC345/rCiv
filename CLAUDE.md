@@ -17,6 +17,7 @@ pixi install && pixi run install   # Install deps, copy .env, configure git hook
 # Development
 pixi run dev              # Start FastAPI server (uvicorn, port 8000, hot-reload)
 pixi run test             # Run pytest
+pixi run seed -- --domain cs.AI --count 500   # M2 arXiv claim seeding (needs dev server up)
 
 # Infrastructure
 docker compose up -d      # Start Neo4j + PostgreSQL
@@ -47,8 +48,8 @@ The research platform is a standalone service with a public API. The RAS Civiliz
 ### Core workflow
 
 1. `POST /claims` — claim + source stored in PostgreSQL as a `pending` row (claim, `claim_sources` link), and a `resolve` job enqueued. The graph node is created only *after* identity resolution.
-2. Background worker (`SELECT FOR UPDATE SKIP LOCKED`) runs `resolve.run_resolve`: hybrid node search (threshold-gated) → `ClaimStanceAgent` 4-way verdict (`equivalent`/`supports`/`contradicts`/`unrelated`) per candidate.
-3. `equivalent` (first resolution, non-amendment) → **merge** into the canonical claim: re-point the source, log `claim_merges` (auditable/reversible), tombstone `status='merged'`. Otherwise → create the canonical node (`status='resolved'`), write `SUPPORTS`/`CONTRADICTS`/`SUPERSEDES` edges, tag `[conflicting]` on contradictions.
+2. Background worker (`SELECT FOR UPDATE SKIP LOCKED`) runs `resolve.run_resolve`: hybrid node search (threshold-gated) → `ClaimStanceAgent` 4-way verdict (`equivalent`/`supports`/`contradicts`/`unrelated`) per candidate, with source context. Infra failures (graph/embedder down) raise `ResolveInfraError` → job marked `failed` (never silently completed).
+3. `equivalent` (first resolution, non-amendment) → guarded **merge**: claim_type must match AND `MergeConfirmAgent` (stronger model, `MERGE_CONFIRM_MODEL`) must confirm interchangeability — otherwise downgraded to a `SUPPORTS` edge. Confirmed → merge into the canonical claim: re-point the source, log `claim_merges` (auditable/reversible), tombstone `status='merged'`. Otherwise → create the canonical node (`status='resolved'`), write `SUPPORTS`/`CONTRADICTS`/`SUPERSEDES` edges, tag `[conflicting]` on contradictions.
 4. `POST /query` — hybrid node search via Graphiti → rank (confidence × relevance × recency) → LLM synthesis. Merged tombstones never surface.
 5. Events (`claim.created`, `claim.resolved`, `claim.merged`, `claim.conflict_detected`, …) emitted on state changes → civilization deep integration hooks.
 
@@ -68,6 +69,9 @@ backend/
   worker.py        # background job poller/dispatcher
   scoring/         # confidence.py (stub), ranking.py (query ranking)
   tests/           # pytest test suite
+ingest/            # M2 producer-side seed tool (no backend imports; HTTP-only seam)
+  arxiv.py         # discovery (Atom API); body.py (ar5iv), chunk.py, extract.py (LLM)
+  client.py        # PlatformClient; seed.py = orchestrator/CLI
 ```
 
 ### v1 (M1) scope

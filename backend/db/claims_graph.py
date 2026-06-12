@@ -48,9 +48,12 @@ async def add_claim_node(
 
 
 async def add_stance_edge(
-    graphiti, source_claim_uuid, target_claim_uuid, stance
+    graphiti, source_claim_uuid, target_claim_uuid, stance, fact: str | None = None
 ) -> bool:
     """Directed edge between two existing claim NODES. `stance` in STANCE_TO_RELATION.
+
+    `fact` should be a human-readable statement of the relation (claim texts, not
+    UUIDs) — it is embedded and feeds Graphiti's hybrid edge search.
 
     Precondition: both UUIDs name nodes the caller (the resolve worker) has already
     created/confirmed. Returns True when the save call succeeds — not a guarantee the
@@ -63,7 +66,7 @@ async def add_stance_edge(
     now = datetime.now(timezone.utc)
     edge = EntityEdge(
         name=relation,
-        fact=f"{source_claim_uuid} {relation.lower()} {target_claim_uuid}",
+        fact=fact or f"{source_claim_uuid} {relation.lower()} {target_claim_uuid}",
         source_node_uuid=source_claim_uuid,
         target_node_uuid=target_claim_uuid,
         group_id=GROUP_ID,
@@ -71,6 +74,9 @@ async def add_stance_edge(
         attributes={"stance": stance},
     )
     try:
+        # Neo4j writes the fact vector unconditionally — a missing embedding
+        # null-crashes setRelationshipVectorProperty on save.
+        await edge.generate_embedding(graphiti.embedder)
         await edge.save(graphiti.driver)
         return True
     except Exception as e:

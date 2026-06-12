@@ -14,6 +14,7 @@ from backend.api.claims import router as claims_router  # noqa: E402
 from backend.api.webhooks import router as webhooks_router  # noqa: E402
 from backend.api.sources import router as sources_router  # noqa: E402
 from backend.api.query import router as query_router  # noqa: E402
+from backend.api.stats import router as stats_router  # noqa: E402
 
 
 @asynccontextmanager
@@ -34,6 +35,7 @@ app.include_router(claims_router)
 app.include_router(webhooks_router)
 app.include_router(sources_router)
 app.include_router(query_router)
+app.include_router(stats_router)
 
 
 @app.get("/health")

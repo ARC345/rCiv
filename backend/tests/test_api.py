@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient, ASGITransport
 from backend.main import app
@@ -199,3 +201,60 @@ async def test_list_invalid_status_422():
     async with client() as c:
         r = await c.get("/claims?status=bogus")
     assert r.status_code == 422
+
+
+async def test_source_lookup_by_url():
+    url = f"https://arxiv.org/abs/m2-lookup-{uuid4().hex[:8]}"  # unique per run (shared session DB)
+    async with client() as c:
+        r = await c.post("/claims", json={**BASE, "source_url": url})
+        assert r.status_code == 201
+        r = await c.get("/sources", params={"url": url})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["url"] == url
+    assert d["source_type"] == "arxiv"
+    assert d["claim_count"] == 1
+
+
+async def test_source_lookup_unknown_url_404():
+    async with client() as c:
+        r = await c.get("/sources", params={"url": "https://arxiv.org/abs/m2-nope"})
+    assert r.status_code == 404
+
+
+async def test_arxiv_source_gets_arxiv_seed_tag():
+    async with client() as c:
+        r = await c.post(
+            "/claims", json={**BASE, "source_url": "https://arxiv.org/abs/m2-tag-1"}
+        )
+    assert r.status_code == 201
+    assert "arxiv-seed" in r.json()["tags"]
+
+
+async def test_non_arxiv_source_no_arxiv_seed_tag():
+    async with client() as c:
+        r = await c.post(
+            "/claims",
+            json={
+                **BASE,
+                "source_url": "https://example.com/m2-tag-2",
+                "source_type": "url",
+            },
+        )
+    assert r.status_code == 201
+    assert "arxiv-seed" not in r.json()["tags"]
+
+
+async def test_claims_filter_by_arxiv_seed_tag():
+    async with client() as c:
+        await c.post(
+            "/claims",
+            json={
+                **BASE,
+                "source_url": "https://arxiv.org/abs/m2-tag-3",
+                "text": "Tag filter probe claim M2",
+            },
+        )
+        r = await c.get("/claims", params={"tag": "arxiv-seed"})
+    assert r.status_code == 200
+    assert any("arxiv-seed" in i["tags"] for i in r.json()["items"])

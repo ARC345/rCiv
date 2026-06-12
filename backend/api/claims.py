@@ -86,6 +86,10 @@ async def submit_claim(claim: ClaimSubmission):
 
     confidence = get_initial_confidence_for_claim(claim.claim_type)
     tags = ["preliminary"] + (["constitutional"] if claim.constitutional else [])
+    if claim.source_type == "arxiv":
+        tags.append(
+            "arxiv-seed"
+        )  # authoritative, server-derived (M2 seed queryability)
 
     try:
         pool = await get_pool()
