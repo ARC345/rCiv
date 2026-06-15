@@ -189,6 +189,10 @@ must never half-load.
   only so the shape is forward-compatible.
 - **`model` field added** to agent types — the April spec omitted it; the milestone
   requires a model assignment at birth.
+- **"Allowed API actions" = the tool list.** The milestone DoD lists "allowed API actions"
+  and "allowed tools" separately. The spec represents both with the single `tools` field:
+  each name resolves through `tools.yaml` to a `{method, endpoint}` descriptor, so the tool
+  list *is* the set of allowed API actions. The DoD item is satisfied, not dropped.
 
 ---
 
@@ -248,6 +252,7 @@ async def birth_agent(type: str, domain: str, model: str | None, client: Platfor
             "INSERT INTO agent_lifecycle (agent_id, event) VALUES (%s, 'born')",
             (agent_id,),
         )
+        await conn.commit()          # pool is NOT autocommit (init.py only) — must commit
     return str(agent_id)
 ```
 
@@ -261,6 +266,7 @@ async def retire_agent(agent_id: str, legacy_summary: str | None, client: Platfo
             "VALUES (%s, 'retired', %s)",
             (agent_id, Jsonb({"legacy_summary": legacy_summary})),
         )
+        await conn.commit()          # pool is NOT autocommit — must commit
     await client.retire_agent_identity(agent_id, legacy_summary=legacy_summary)
 ```
 
@@ -338,18 +344,54 @@ async def add_agent_node(graphiti, agent_id, type, domain, model) -> str | None:
         return None
 ```
 
-### Retirement in the graph is temporal, not a mutation
+### Retirement in the graph is append-only, not a mutation
 
-Graphiti is the system's git-like layer — CLAUDE.md: *temporal edge invalidation, history
-preserved, not overwritten.* Retirement therefore **does not mutate the Agent node's
-`status` attribute in place.** Instead it records a temporal `RETIRED` lifecycle edge (or
-episode) carrying `retired_at` and the optional legacy summary, leaving the birth state
-intact and queryable. "Is this agent active?" is answered by the presence/absence of a
-valid retirement edge, the same way the platform reads claim state from temporal edges
-rather than overwriting node fields.
+Graphiti is the system's git-like layer — CLAUDE.md: *history preserved, not overwritten.*
+Retirement therefore **does not mutate the Agent node's `status` attribute in place.**
+Instead it appends a `RETIRED` edge from the agent node to itself, carrying `retired_at`
+and the optional legacy summary, leaving the birth state intact.
+
+**Authoritative status lives in the civ, not the graph.** There is no temporal-read
+precedent anywhere in the backend (no edge-invalidation / `invalid_at` reads exist — the
+real `add_stance_edge` just `save()`s a forward edge). So "is this agent active?" is
+answered by the civ's append-only `agent_lifecycle` table (latest event per agent), which
+§3 already designates as the source of truth. The graph `RETIRED` edge is **traceability
+only** — it lets graph-side consumers (M4 agent-identity reads) see retirement without a
+round-trip to the civ DB. It mirrors `add_stance_edge` exactly:
+
+```python
+# backend/db/agents_graph.py
+from graphiti_core.edges import EntityEdge
+
+async def add_retirement_edge(graphiti, agent_node_uuid, legacy_summary) -> bool:
+    now = datetime.now(timezone.utc)
+    edge = EntityEdge(
+        name="RETIRED",
+        fact=f"agent {agent_node_uuid} retired" + (f": {legacy_summary}" if legacy_summary else ""),
+        source_node_uuid=agent_node_uuid,
+        target_node_uuid=agent_node_uuid,        # self-edge: a lifecycle marker, not a relation
+        group_id=AGENT_GROUP_ID,
+        created_at=now,
+        attributes={"retired_at": now.isoformat(), "legacy_summary": legacy_summary},
+    )
+    try:
+        await edge.generate_embedding(graphiti.embedder)   # Neo4j null-vector crash otherwise
+        await edge.save(graphiti.driver)
+        return True
+    except Exception as e:
+        logger.error("add_retirement_edge for %s failed: %s", agent_node_uuid, e)
+        return False
+```
+
+The platform retire endpoint must resolve `agent_id` → node UUID first (the node carries
+`attributes.agent_id`); the civ passes the `agent_id`, the platform looks up the node.
 
 ```python
 # backend/api/civilization.py  (sketch)
+# router = APIRouter(prefix="/civilization", tags=["civilization"])  — registered in main.py
+# so the paths below resolve to /civilization/agents and /civilization/agents/{id}/retire,
+# matching the /civilization/* prefix used by the job tools in tools.yaml. (These are
+# privileged platform endpoints, not agent tools, so they have no tools.yaml entry.)
 @router.post("/agents", status_code=201)          # privileged — admin-only (see §7)
 async def write_agent_identity(agent: AgentIdentity):
     uuid = await add_agent_node(get_graphiti(), agent.agent_id, agent.type,
@@ -393,10 +435,16 @@ committed after this endpoint returns 201.
   acceptable; unauthenticated graph-node injection from the (future-separate) civ is not.
   M3 keeps the documented M3-auth deferral, but this endpoint is flagged as the concrete
   trigger for adding a shared secret / privileged-key check **before the repo split**.
-- **Two-write consistency.** Birth does graph-write-then-row-commit so a graph failure
-  persists nothing. The residual window is a process crash *between* the two steps, leaving
-  a graph node with no row. Acceptable for M3 (rare, and the node is inert without a row);
-  M4's job-queue-backed lifecycle closes it properly.
+- **Two-write consistency (not fully atomic).** Birth does graph-write-then-row-commit so a
+  graph *failure* persists nothing — the common failure (embedder/network) is handled. The
+  residual window is a **process crash between the two steps**, leaving an Agent node with
+  no civ row. This is tolerated for M3, not eliminated, on two grounds: (a) the node is
+  written to `AGENT_GROUP_ID`, isolated from the `claims` group that `/query` searches, so
+  an orphan never surfaces in any M3 query path; (b) it carries `attributes.agent_id`, so an
+  M4 reconciliation pass can find Agent nodes with no corresponding civ row. Graph-first is
+  chosen over row-first because a committed row with no node is the *worse* orphan — it would
+  report an active agent the graph has no identity for. M4's job-queue-backed lifecycle
+  closes the window properly.
 - **No idempotency key on birth.** Birth is inherently a create; a retried POST makes a
   second agent. M3 accepts this. If it bites, add a client-supplied idempotency key.
 
@@ -423,8 +471,16 @@ committed after this endpoint returns 201.
 - Constitution contains `researcher`, `reviewer`, `adversarial` with tools + model + prompt.
 - `POST /hospital/birth` produces an Agent identity node in the platform graph.
 - Allowed tools + model derive from the Constitution, not hardcoded Python.
-- Retirement appends a lifecycle event and a temporal graph retirement edge.
+- Retirement appends a lifecycle event and a graph `RETIRED` edge.
 - Tests passing; `civilization/` has zero `backend` imports.
+
+**Intentional deviation from the milestone DoD:** the milestone says retirement "writes a
+status update and optional legacy claim." This spec replaces the in-place *status update*
+with an append-only `agent_lifecycle` event + graph `RETIRED` edge (no mutation, per the
+platform's history-preserved discipline), and replaces the `[legacy]` *claim* with a
+`legacy_summary` carried on the edge/row. The capability is met; the representation is
+append-only. Promoting the legacy summary to a first-class `[legacy]` claim is deferred to
+M4, when agents can author claims.
 
 ---
 
