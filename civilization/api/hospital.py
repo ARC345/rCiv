@@ -40,5 +40,7 @@ async def retire(agent_id: str, req: RetireRequest, conn=Depends(get_conn)):
         return {"agent_id": agent_id}
     except ValueError as e:
         raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"retire failed: {e}")
     finally:
         await client.aclose()

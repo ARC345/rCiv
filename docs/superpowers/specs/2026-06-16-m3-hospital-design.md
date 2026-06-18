@@ -397,8 +397,11 @@ async def add_retirement_edge(graphiti, agent_node_uuid, legacy_summary) -> bool
         return False
 ```
 
-The platform retire endpoint must resolve `agent_id` → node UUID first (the node carries
-`attributes.agent_id`); the civ passes the `agent_id`, the platform looks up the node.
+**Implemented refinement (supersedes this paragraph):** the civ stores the `graphiti_node_uuid`
+returned at birth on its `agents` row (mirroring `claims.graphiti_node_uuid`) and passes
+*that node UUID* to the retire endpoint (`POST /civilization/agents/{node_uuid}/retire`) —
+so the platform never has to resolve `agent_id` → node or carry `attributes.agent_id` for
+lookup. The original "platform resolves agent_id" approach below is kept for context only.
 
 ```python
 # backend/api/civilization.py  (sketch)

@@ -16,6 +16,15 @@ def client(monkeypatch):
 
     monkeypatch.setattr(h, "birth_agent", fake_birth)
 
+    async def fake_retire(agent_id, legacy_summary, client, *, conn):
+        if agent_id == "missing":
+            raise ValueError("agent 'missing' not found")
+        if agent_id == "graph-down":
+            raise RuntimeError("platform 502")
+        return None
+
+    monkeypatch.setattr(h, "retire_agent", fake_retire)
+
     from civilization.api.app import app
     from civilization.db import get_conn
 
@@ -43,3 +52,19 @@ def test_birth_returns_agent_id(client):
 def test_birth_unknown_type_422(client):
     r = client.post("/hospital/birth", json={"type": "wizard", "domain": "cs.AI"})
     assert r.status_code == 422
+
+
+def test_retire_returns_agent_id(client):
+    r = client.post("/hospital/retire/agent-uuid-1", json={"legacy_summary": "done"})
+    assert r.status_code == 200
+    assert r.json()["agent_id"] == "agent-uuid-1"
+
+
+def test_retire_unknown_agent_404(client):
+    r = client.post("/hospital/retire/missing", json={})
+    assert r.status_code == 404
+
+
+def test_retire_graph_failure_502(client):
+    r = client.post("/hospital/retire/graph-down", json={})
+    assert r.status_code == 502
