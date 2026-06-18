@@ -10,7 +10,12 @@ class AmendmentClass(str, Enum):
     operational = "operational"
 
 
-class Field(BaseModel, Generic[T]):
+class AmendableField(BaseModel, Generic[T]):
+    """A constitution value tagged with the amendment class that governs changing it.
+
+    Named to avoid shadowing ``pydantic.Field``.
+    """
+
     value: T
     amendment_class: AmendmentClass
 
@@ -24,9 +29,9 @@ class ToolConfig(BaseModel):
 class AgentTypeConfig(BaseModel):
     name: str
     description: str
-    model: Field[str]
-    system_prompt: Field[str]
-    tools: Field[list[str]]
+    model: AmendableField[str]
+    system_prompt: AmendableField[str]
+    tools: AmendableField[list[str]]
 
 
 class AmendmentClassConfig(BaseModel):

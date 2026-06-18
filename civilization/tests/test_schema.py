@@ -1,12 +1,12 @@
 import pytest
 from pydantic import ValidationError
 from civilization.constitution.schema import (
-    AgentTypeConfig, ConstitutionConfig, AmendmentClass, Field,
+    AgentTypeConfig, AmendmentClass, AmendableField,
 )
 
 
 def test_field_carries_value_and_amendment_class():
-    f = Field[str](value="x", amendment_class="operational")
+    f = AmendableField[str](value="x", amendment_class="operational")
     assert f.value == "x"
     assert f.amendment_class == AmendmentClass.operational
 
@@ -25,4 +25,4 @@ def test_agent_type_config_parses():
 
 def test_unknown_amendment_class_rejected():
     with pytest.raises(ValidationError):
-        Field[str](value="x", amendment_class="bogus")
+        AmendableField[str](value="x", amendment_class="bogus")
