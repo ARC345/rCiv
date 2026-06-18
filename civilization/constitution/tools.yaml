@@ -1,0 +1,18 @@
+# civilization/constitution/tools.yaml
+tools:
+  query_knowledge_graph:
+    method: POST
+    endpoint: /query
+    description: "Search the knowledge graph for relevant facts"
+  submit_claim:
+    method: POST
+    endpoint: /claims
+    description: "Submit a claim to the platform"
+  get_job:
+    method: GET
+    endpoint: /civilization/jobs/next
+    description: "Claim the next available job"
+  complete_job:
+    method: POST
+    endpoint: /civilization/jobs/{job_id}/complete
+    description: "Mark a job complete with the resulting claim"
