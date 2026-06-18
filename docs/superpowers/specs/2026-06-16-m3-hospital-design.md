@@ -194,6 +194,20 @@ must never half-load.
   each name resolves through `tools.yaml` to a `{method, endpoint}` descriptor, so the tool
   list *is* the set of allowed API actions. The DoD item is satisfied, not dropped.
 
+### Provenance & prior work
+
+A prior, unmerged implementation of the constitution exists on
+`origin/feat/constitution-store-real` (design: `docs/superpowers/specs/2026-04-29-constitution-design.md`),
+storing the constitution as Graphiti Episodic nodes inside the platform and amending it
+through the paper pipeline. We deliberately diverge — YAML-in-repo in the separate `civilization/`
+project — because the constitution must not couple the civ to the platform's graph (the civ
+is a separate project, platform extraction is planned). Two things are carried across:
+its **content** (preamble mission statement and agent role/behaviour, ported into the YAML
+above), and its **amendment pipeline** (`backend/constitution/amend.py`, `pending_amendments`
+table, `auto`/`human` adoption tiers) — kept as the **reference design for M4 amendments**,
+where the harness applies a validated diff to the YAML instead of ingesting a graph episode.
+YAML-as-source-of-truth does not preclude pipeline-driven amendments.
+
 ---
 
 ## 3. Hospital Logic
