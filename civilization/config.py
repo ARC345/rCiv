@@ -1,5 +1,6 @@
 """Civ-side configuration. The civilization is a Platform *client* — it must never
 import backend.*; all settings come from the environment / .env."""
+
 import os
 from dotenv import load_dotenv
 

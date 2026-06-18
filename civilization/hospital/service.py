@@ -2,7 +2,10 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from civilization.constitution.loader import load_constitution
-from civilization.hospital.prompts import render_constitution_section, render_system_prompt
+from civilization.hospital.prompts import (
+    render_constitution_section,
+    render_system_prompt,
+)
 
 
 async def birth_agent(type, domain, model, client, *, conn) -> str:

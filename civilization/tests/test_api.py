@@ -13,6 +13,7 @@ def client(monkeypatch):
         if type == "researcher":
             return "agent-uuid-1"
         raise ValueError("bad type")
+
     monkeypatch.setattr(h, "birth_agent", fake_birth)
 
     from civilization.api.app import app
@@ -20,6 +21,7 @@ def client(monkeypatch):
 
     async def fake_conn():
         yield object()  # never used — fake_birth ignores conn
+
     app.dependency_overrides[get_conn] = fake_conn
 
     yield TestClient(app)

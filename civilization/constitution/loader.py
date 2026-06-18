@@ -5,7 +5,9 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 from civilization.constitution.schema import (
-    ConstitutionConfig, AgentTypeConfig, ToolConfig,
+    ConstitutionConfig,
+    AgentTypeConfig,
+    ToolConfig,
 )
 
 _DEFAULT_ROOT = Path(__file__).parent
@@ -33,9 +35,7 @@ def load_constitution(root: Path | None = None) -> ConstitutionConfig:
 
         agent_types_dir = root / "agent_types"
         if not agent_types_dir.is_dir():
-            raise ConstitutionError(
-                f"missing directory: {agent_types_dir}"
-            )
+            raise ConstitutionError(f"missing directory: {agent_types_dir}")
 
         agent_types = {}
         for path in sorted(agent_types_dir.glob("*.yaml")):

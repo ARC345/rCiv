@@ -28,6 +28,7 @@ def test_empty_constitution_file_raises(tmp_path):
 def test_missing_agent_types_dir_raises(tmp_path):
     # a missing agent_types/ directory must raise ConstitutionError, not silently return {}
     import shutil
+
     dst = _copy_real_constitution(tmp_path)
     shutil.rmtree(dst / "agent_types")
     with pytest.raises(ConstitutionError):
@@ -37,6 +38,7 @@ def test_missing_agent_types_dir_raises(tmp_path):
 def _copy_real_constitution(tmp_path):
     import shutil
     from pathlib import Path
+
     real = Path(__file__).parent.parent / "constitution"
     dst = tmp_path / "constitution"
     shutil.copytree(real, dst)

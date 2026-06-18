@@ -8,8 +8,6 @@ def render_constitution_section(config: ConstitutionConfig) -> str:
 
 
 def render_system_prompt(agent_type: AgentTypeConfig, domain: str, section: str) -> str:
-    return (
-        agent_type.system_prompt.value
-        .replace("{{ domain }}", domain)
-        .replace("{{ constitution_section }}", section)
+    return agent_type.system_prompt.value.replace("{{ domain }}", domain).replace(
+        "{{ constitution_section }}", section
     )

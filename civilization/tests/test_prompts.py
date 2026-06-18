@@ -1,5 +1,8 @@
 from civilization.constitution.loader import load_constitution
-from civilization.hospital.prompts import render_constitution_section, render_system_prompt
+from civilization.hospital.prompts import (
+    render_constitution_section,
+    render_system_prompt,
+)
 
 
 def test_constitution_section_is_deterministic():

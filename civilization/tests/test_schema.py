@@ -1,7 +1,9 @@
 import pytest
 from pydantic import ValidationError
 from civilization.constitution.schema import (
-    AgentTypeConfig, AmendmentClass, AmendableField,
+    AgentTypeConfig,
+    AmendmentClass,
+    AmendableField,
 )
 
 
@@ -15,7 +17,10 @@ def test_agent_type_config_parses():
     cfg = AgentTypeConfig(
         name="researcher",
         description="d",
-        model={"value": "groq/llama-3.3-70b-versatile", "amendment_class": "operational"},
+        model={
+            "value": "groq/llama-3.3-70b-versatile",
+            "amendment_class": "operational",
+        },
         system_prompt={"value": "p {{ domain }}", "amendment_class": "operational"},
         tools={"value": ["submit_claim"], "amendment_class": "operational"},
     )
