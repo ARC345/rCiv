@@ -2,7 +2,9 @@
 
 **Goal:** Hospital reads the constitution, births field-specific agents with the right model, domain, and system prompt. Agent identities exist as nodes in the knowledge graph.
 
-**Status:** Not started
+**Status:** Implemented 2026-06-18 on `feat/m3-hospital` (design: `docs/superpowers/specs/2026-06-16-m3-hospital-design.md`, plan: `docs/superpowers/plans/2026-06-16-m3-hospital.md`). All unit tests pass (22 civ + the platform `/civilization` API tests). **The end-to-end integration test (T8) is written but has only been verified on its skip path** — running it live requires the full stack up (platform on :8000 with Neo4j, plus a created `rciv_civ` database), which was not available in the build environment. See "Live verification" below.
+
+**Architecture note:** built as a **separate `civilization/` project** (HTTP-only client of the platform, zero `backend` imports — enforced by `civilization/tests/test_seam.py`) with the constitution as **YAML in the repo**, not `[constitutional]` claims in the graph. This diverges from the task wording below; rationale in the design spec §2 and §"Provenance". A prior graph-node constitution implementation exists unmerged on `origin/feat/constitution-store-real` (kept as the M4 amendment reference).
 
 ---
 
@@ -29,27 +31,39 @@
 
 ## Tasks
 
-- [ ] **T1** — Seed constitution: write `[constitutional]` claims for `researcher`, `reviewer`, `adversarial` types — API actions + tools per type
-- [ ] **T2** — Write failing tests for Hospital birth logic
-- [ ] **T3** — Implement constitution reader — queries graph for `[constitutional]` claims, returns agent type registry
-- [ ] **T4** — Implement system prompt generator — given type + domain + constitution, produces system prompt via LLM
-- [ ] **T5** — Implement agent identity writer — on birth, writes agent node to Graphiti with metadata
-- [ ] **T6** — Implement `POST /hospital/birth` — accepts `{type, domain}`, validates against constitution, births agent, returns `agent_id`
-- [ ] **T7** — Implement `POST /hospital/retire/{agent_id}` — updates agent status, optionally generates `[legacy]` claim
-- [ ] **T8** — Integration test: birth a researcher agent for cs.AI → agent node exists in graph with correct metadata
+- [x] **T1** — Seed constitution for `researcher`, `reviewer`, `adversarial` (model + tools + system prompt). *Done as YAML* (`civilization/constitution/`) validated by a Pydantic schema, **not** `[constitutional]` graph claims.
+- [x] **T2** — Failing tests for Hospital birth logic (TDD throughout; `civilization/tests/test_service.py`).
+- [x] **T3** — Constitution reader → agent-type registry. *Done as a fail-loud YAML loader* (`constitution/loader.py`), not a graph query.
+- [x] **T4** — System prompt generator. *Done as deterministic template substitution* (`hospital/prompts.py`), **not** an LLM call — birth is deterministic/testable; no model call at birth.
+- [x] **T5** — Agent identity writer to Graphiti (`backend/db/agents_graph.py: add_agent_node`, group `agents`, isolated from claims).
+- [x] **T6** — `POST /hospital/birth` `{type, domain, model?}` → validates against constitution → `agent_id` (`civilization/api/hospital.py`).
+- [x] **T7** — `POST /hospital/retire/{agent_id}` — *append-only* lifecycle event + graph `RETIRED` edge (no in-place status mutation; `[legacy]` claim deferred to M4).
+- [~] **T8** — Integration test `civilization/tests/test_integration.py` (birth→retire end-to-end). **Written; verified on skip path only** — not yet run against a live stack.
 
 ---
 
 ## Definition of Done
 
-- Constitution contains agent type definitions for all 3 MVP types
-- Calling `POST /hospital/birth` produces an agent identity node in the graph
-- Agent's allowed actions and tools are derived from the constitution, not hardcoded
-- Agent retirement writes status update and optional legacy claim
-- Tests passing
+- [x] Constitution contains agent type definitions for all 3 MVP types (YAML).
+- [~] Calling `POST /hospital/birth` produces an agent identity node in the graph — **code complete + unit-tested at every layer; live end-to-end run pending** (see below).
+- [x] Agent's allowed actions and tools are derived from the constitution, not hardcoded (the `tools` list per agent_type; "API actions" = tool list, see design §2).
+- [x] Agent retirement writes a lifecycle record + graph `RETIRED` edge — append-only (deviation from "status update"; `[legacy]` claim deferred to M4, see design §9).
+- [x] Tests passing (130 passed, 20 skipped). M3 introduced zero failures. The 4 failing tests are all environmental and unrelated to M3: `test_neo4j_ping` (Neo4j not running) and 3 `test_claims_eval` cases (live Gemini embedder hit the free-tier daily quota — 429 RESOURCE_EXHAUSTED).
+
+---
+
+## Live verification (to close T8 / the DoD birth-node claim)
+
+Not yet run. To execute the real birth→retire end-to-end:
+1. Bring up the platform stack: Neo4j + host PostgreSQL, then `pixi run dev` (platform on :8000).
+2. Create the civ database: `createdb -h localhost -U ras rciv_civ` (then `pixi run python scripts/civ_db_reset.py`).
+3. `pixi run test -- civilization/tests/test_integration.py -v -m integration` — should pass (currently SKIPs when the stack is down).
+
+Optionally also run the civ service itself: `pixi run civ` (Hospital on :8100) and `POST /hospital/birth {"type":"researcher","domain":"cs.AI"}`.
 
 ---
 
 ## Dependencies
 
-- M1 complete (constitutional claims, graph, API)
+- M1 complete (graph, platform API, host postgres).
+- M2 complete (the civ mirrors `ingest/`'s HTTP-only seam and the M2 graph-write patterns).
