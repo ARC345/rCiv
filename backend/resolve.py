@@ -18,14 +18,9 @@ from backend.constants import STANCE_SIMILARITY_THRESHOLD
 from backend.db.claims_graph import add_claim_node, add_stance_edge
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
+from backend.errors import ResolveInfraError
 
 logger = logging.getLogger(__name__)
-
-
-class ResolveInfraError(Exception):
-    """Infrastructure failure (graph/embedder down) — the claim is untouched and
-    the job must be marked failed, NOT completed. Silent completion hid 2,675
-    unresolved claims when the embedding quota ran out (2026-06-10)."""
 
 
 def _node_search_config(top_k: int):
