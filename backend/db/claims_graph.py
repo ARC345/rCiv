@@ -88,3 +88,25 @@ async def add_stance_edge(
             e,
         )
         return False
+
+
+async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
+    """Return (supporting, contradicting): counts of INBOUND SUPPORTS / CONTRADICTS
+    edges on the claim node. SUPERSEDES / CITES are excluded — not confidence evidence."""
+    query = """
+    MATCH (c:Entity)-[e:RELATES_TO]->(x:Entity {uuid: $uuid})
+    WHERE e.name IN ['SUPPORTS', 'CONTRADICTS']
+    RETURN e.name AS name, count(*) AS n
+    """
+    result = await graphiti.driver.execute_query(query, uuid=node_uuid)
+    supporting = contradicting = 0
+    try:
+        records = result.records
+    except AttributeError:
+        records, _, _ = result
+    for record in records:
+        if record["name"] == "SUPPORTS":
+            supporting = record["n"]
+        elif record["name"] == "CONTRADICTS":
+            contradicting = record["n"]
+    return supporting, contradicting
