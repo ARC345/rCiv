@@ -11,6 +11,8 @@ from backend.constants import (
     VERIFIED_THRESHOLD,
     DISPUTED_THRESHOLD,
 )
+from backend.db.claims_graph import count_stance_edges
+from backend.errors import ResolveInfraError
 
 
 def get_initial_confidence_for_claim(claim_type: str) -> float:
@@ -92,3 +94,52 @@ def derive_tags(
     if has_contradicts:
         tags.append("conflicting")
     return tags
+
+
+async def recompute_claim_confidence(claim_id: str, pool, graphiti) -> float:
+    """Derive confidence + tags for one claim from its current evidence and persist them
+    in a single UPDATE. Idempotent. Raises ResolveInfraError if the graph read fails."""
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "SELECT claim_type, tags, graphiti_node_uuid FROM claims WHERE id=%s",
+                (claim_id,),
+            )
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"recompute: claim {claim_id} not found")
+        claim_type, tags, node_uuid = row[0], list(row[1]), row[2]
+
+        src_rows = await (
+            await conn.execute(
+                "SELECT s.id, s.source_type FROM claim_sources cs "
+                "JOIN sources s ON s.id = cs.source_id WHERE cs.claim_id=%s",
+                (claim_id,),
+            )
+        ).fetchall()
+
+        sources = [SourceRef(str(r[0]), r[1]) for r in src_rows]
+
+        try:
+            supporting, contradicting = (0, 0)
+            if node_uuid:
+                supporting, contradicting = await count_stance_edges(
+                    graphiti, node_uuid
+                )
+        except Exception as e:
+            raise ResolveInfraError(
+                f"recompute: graph unavailable for {claim_id}: {e}"
+            ) from e
+
+        prior = get_initial_confidence_for_claim(claim_type)
+        score = score_from_evidence(
+            prior, sources, supporting, contradicting, reviews=[]
+        )
+        new_tags = derive_tags(score, contradicting > 0, tags)
+
+        await conn.execute(
+            "UPDATE claims SET confidence=%s, tags=%s, updated_at=NOW() WHERE id=%s",
+            (score, new_tags, claim_id),
+        )
+        await conn.commit()
+    return score
