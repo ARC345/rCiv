@@ -5,6 +5,7 @@ from backend.scoring.confidence import (
     score_from_evidence,
     SourceRef,
     ReviewVerdict,
+    derive_tags,
 )
 
 
@@ -83,3 +84,33 @@ def test_negative_review_lowers():
     base = score_from_evidence(0.5, [_arxiv(1)], 0, 0, [])
     neg = score_from_evidence(0.5, [_arxiv(1)], 0, 0, [ReviewVerdict("negative")])
     assert neg < base
+
+
+def test_tag_bands():
+    assert "verified" in derive_tags(0.85, False, [])
+    assert "verified" in derive_tags(0.99, False, [])
+    assert "preliminary" in derive_tags(0.84, False, [])
+    assert "preliminary" in derive_tags(0.31, False, [])
+    assert "disputed" in derive_tags(0.30, False, [])
+    assert "disputed" in derive_tags(0.05, False, [])
+
+
+def test_exactly_one_band():
+    bands = {"verified", "preliminary", "disputed"}
+    for score in (0.1, 0.5, 0.9):
+        out = set(derive_tags(score, False, []))
+        assert len(out & bands) == 1
+
+
+def test_conflicting_independent_of_band():
+    out = derive_tags(0.9, True, [])
+    assert "verified" in out and "conflicting" in out
+
+
+def test_preserves_orthogonal_tags_and_recomputes():
+    # constitutional/legacy preserved; stale band + stale conflicting replaced
+    out = derive_tags(0.9, False, ["constitutional", "preliminary", "conflicting"])
+    assert "constitutional" in out
+    assert "verified" in out
+    assert "preliminary" not in out
+    assert "conflicting" not in out  # no contradicts now -> dropped

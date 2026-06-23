@@ -8,6 +8,8 @@ from backend.constants import (
     CONF_W_SUPPORT,
     CONF_W_CONTRADICT,
     CONF_W_REVIEW,
+    VERIFIED_THRESHOLD,
+    DISPUTED_THRESHOLD,
 )
 
 
@@ -70,3 +72,23 @@ def score_from_evidence(
 
     assert alpha + beta > 0  # κ > 0 guarantees this
     return alpha / (alpha + beta)
+
+
+_SCORE_BANDS = ("verified", "preliminary", "disputed")
+
+
+def derive_tags(
+    score: float, has_contradicts: bool, existing_tags: list[str]
+) -> list[str]:
+    """Recompute the score-band tag and the conflicting flag, preserving all other
+    tags (e.g. constitutional, legacy). Owns exactly two slots."""
+    tags = [t for t in existing_tags if t not in _SCORE_BANDS and t != "conflicting"]
+    if score >= VERIFIED_THRESHOLD:
+        tags.append("verified")
+    elif score <= DISPUTED_THRESHOLD:
+        tags.append("disputed")
+    else:
+        tags.append("preliminary")
+    if has_contradicts:
+        tags.append("conflicting")
+    return tags
