@@ -1,3 +1,16 @@
+from dataclasses import dataclass
+from typing import Literal
+
+from backend.constants import (
+    CONF_PRIOR_STRENGTH,
+    CONF_W_AUTHORITY,
+    CONF_W_AUTHORITY_DEFAULT,
+    CONF_W_SUPPORT,
+    CONF_W_CONTRADICT,
+    CONF_W_REVIEW,
+)
+
+
 def get_initial_confidence_for_claim(claim_type: str) -> float:
     """Initial confidence by claim type. Empirical starts lower (needs evidence).
     TODO (beta): calibrate from real data; factor in api_keys.role trust tier."""
@@ -9,19 +22,51 @@ def get_initial_confidence_for_claim(claim_type: str) -> float:
     }.get(claim_type, 0.4)
 
 
-async def update_claim_confidence(
-    claim_id: str, stance: str, weight: float, source_id: str
-) -> float:
-    """Apply a stance verdict to a claim's confidence.
+@dataclass(frozen=True)
+class SourceRef:
+    """One source backing a claim. `source_id` is the self-corroboration dedup key;
+    `source_type` drives the authority weight."""
 
-    Tag thresholds (reference): verified >= 0.85, preliminary 0.31-0.84, disputed <= 0.30.
-    TODO (beta): source-diversity weighted model.
-      - more independent sources -> higher confidence (corroboration)
-      - same source again -> 0.5x weight (no self-corroboration)
-      - aggregate: clamp((supports_w - contradicts_w + 1.0) / 2.0, 0, 1)
-    The M1 merge path does NOT call this (it would crash) — reweighting hooks in here at beta.
-    """
-    raise NotImplementedError(
-        "Confidence scoring not implemented — scheduled for beta. "
-        "See docs/superpowers/specs/2026-05-30-canonical-claims-dedup-design.md"
-    )
+    source_id: str
+    source_type: str
+
+
+@dataclass(frozen=True)
+class ReviewVerdict:
+    """A reviewer agent's verdict (M4 slot). Empty list until M4 wires it in."""
+
+    polarity: Literal["positive", "negative"]
+
+
+def score_from_evidence(
+    prior: float,
+    direct_sources: list[SourceRef],
+    supporting: int,
+    contradicting: int,
+    reviews: list[ReviewVerdict],
+) -> float:
+    """Posterior mean of a Beta distribution seeded by the type prior and updated
+    with weighted pseudo-counts. Pure, no I/O. Returns confidence in [0, 1]."""
+    alpha = prior * CONF_PRIOR_STRENGTH
+    beta = (1.0 - prior) * CONF_PRIOR_STRENGTH
+
+    seen: set[str] = set()
+    for s in direct_sources:
+        w = CONF_W_AUTHORITY.get(s.source_type, CONF_W_AUTHORITY_DEFAULT)
+        if s.source_id in seen:
+            w *= 0.5  # repeat of the same source — no full self-corroboration
+        else:
+            seen.add(s.source_id)
+        alpha += w
+
+    alpha += supporting * CONF_W_SUPPORT
+    beta += contradicting * CONF_W_CONTRADICT
+
+    for r in reviews:
+        if r.polarity == "positive":
+            alpha += CONF_W_REVIEW
+        else:
+            beta += CONF_W_REVIEW
+
+    assert alpha + beta > 0  # κ > 0 guarantees this
+    return alpha / (alpha + beta)
