@@ -35,7 +35,9 @@ there is no migration burden.
 
 ## Interface & module shape
 
-`backend/scoring/confidence.py` splits into a pure core and an async wrapper:
+This design spans three units with clear boundaries:
+
+**1. Pure scoring core** — `backend/scoring/confidence.py`, no I/O:
 
 ```python
 def score_from_evidence(
@@ -46,12 +48,32 @@ def score_from_evidence(
     reviews: list[ReviewVerdict],  # reviewer verdicts (M4 slot; empty until then)
 ) -> float:
     """Pure, synchronous, no I/O. Returns confidence in [0,1]. Unit-testable in isolation."""
-
-async def recompute_claim_confidence(claim_id: str, conn) -> float:
-    """Gather evidence from Postgres (claim_sources) + Graphiti (edges), call
-    score_from_evidence, write confidence + recomputed tags to the claim row, return
-    the new score. Pure-derived: idempotent, safe to call any number of times."""
 ```
+
+**2. Edge-count primitive (new graph unit)** — `backend/db/claims_graph.py`. The graph
+store (Neo4j via Graphiti) is the only place inbound stance edges live, and no function to
+*count* them exists today (only `add_claim_node` / `add_stance_edge`). This unit adds one:
+
+```python
+async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
+    """Return (supporting, contradicting) — counts of inbound SUPPORTS / CONTRADICTS
+    edges on the given claim node. A Cypher/Graphiti query; the sole new graph read."""
+```
+
+**3. Async orchestrator** — `backend/scoring/confidence.py`:
+
+```python
+async def recompute_claim_confidence(claim_id: str, pool, graphiti) -> float:
+    """Gather evidence — claim_sources from Postgres (its own pool.connection()) and
+    stance-edge counts from Graphiti via count_stance_edges — call score_from_evidence,
+    then write confidence + recomputed tags to the claim row in one UPDATE. Returns the
+    new score. Pure-derived: idempotent, safe to call any number of times."""
+```
+
+The orchestrator takes **both** `pool` and `graphiti` because evidence lives in two stores;
+a lone Postgres connection cannot reach the edges. It opens its own short-lived
+`pool.connection()`, matching the existing `_merge` / `_tag_conflicting` helpers in
+`resolve.py`.
 
 - `get_initial_confidence_for_claim(claim_type)` is unchanged; it now supplies the
   **prior** input rather than the final stored value.
@@ -71,7 +93,7 @@ confidence = α / (α + β)
 | Evidence | Goes to | Weight |
 |---|---|---|
 | Distinct source backing the claim (`claim_sources`, post-merge) | α | `w_authority(source_type)` |
-| Same source repeated | α | `0.5 × w_authority` (self-corroboration discount) |
+| Same source repeated | α | `0.5 × w_authority` (self-corroboration discount) — **first occurrence full weight, every subsequent occurrence 0.5×** |
 | A claim that SUPPORTS this one | α | flat `w_support` |
 | A claim that CONTRADICTS this one | β | flat `w_contradict` |
 | Reviewer verdict, positive (M4) | α | `w_review` |
@@ -85,9 +107,14 @@ confidence = α / (α + β)
 | `w_authority`: arxiv / doi | 1.0 | Peer-review-adjacent sources |
 | `w_authority`: url | 0.6 | General web |
 | `w_authority`: agent | 0.4 | Civilization-produced claims |
+| `w_authority`: *unknown/future type* | 0.4 | Fallback to the lowest tier (mirrors the 0.4 default in `get_initial_confidence_for_claim`) |
 | `CONF_W_SUPPORT` | 0.5 | One supporting claim |
 | `CONF_W_CONTRADICT` | 0.5 | One contradicting claim |
 | `CONF_W_REVIEW` | 3.0 | One reviewer verdict |
+
+Thresholds reuse the **existing** `constants.py` values — `VERIFIED_THRESHOLD` (0.85) and
+`DISPUTED_THRESHOLD` (0.30) — rather than introducing parallel names. The new κ/weight
+constants are added alongside them.
 
 ### Key modeling choices
 
@@ -114,8 +141,8 @@ Empirical claim, `p_type = 0.3`, κ = 4 → α₀ = 1.2, β₀ = 2.8:
 Tags recompute in the same write as confidence. `recompute_claim_confidence` owns exactly
 two things and leaves all other tags untouched:
 
-- **Score band** (exactly one): `verified` ≥ `CONF_TAG_VERIFIED` (0.85) ·
-  `preliminary` in between · `disputed` ≤ `CONF_TAG_DISPUTED` (0.30).
+- **Score band** (exactly one): `verified` ≥ `VERIFIED_THRESHOLD` (0.85) ·
+  `preliminary` in between · `disputed` ≤ `DISPUTED_THRESHOLD` (0.30).
 - **`conflicting`**: present iff the claim has ≥1 CONTRADICTS edge — independent of score
   (a claim can be both `verified` and `conflicting`).
 - **Preserved**: `constitutional`, `legacy`, and any other externally-set tags are never
@@ -127,20 +154,34 @@ Confidence is derived, so it recomputes exactly when a claim's evidence set chan
 
 - **Resolve time** — after edges/merges for the incoming claim are written, recompute the
   incoming claim **and** every existing claim it newly SUPPORTS/CONTRADICTS (their evidence
-  changed too).
+  changed too). That second set is small and already bounded: it is the threshold-gated
+  (`STANCE_SIMILARITY_THRESHOLD`) candidate set from the hybrid search, not the whole graph
+  — so the fan-out is a handful of recomputes, no batching machinery needed.
 - **Reviewer verdict** (M4) — recompute the reviewed claim.
 - **Merge / merge-reversal** — recompute the canonical claim (its source set changed).
 
-All recomputes run inside the existing resolve transaction so confidence + tags + edges
-commit atomically.
+**No cross-store transaction is claimed.** `resolve.py` today is a sequence of independent
+`pool.connection()` blocks plus Graphiti writes to a separate store (Neo4j); there is no
+enclosing transaction, and this design does **not** introduce one. Each recompute is a
+**follow-on write** appended after the evidence (edges/merges) it reads has been committed,
+reusing the same per-operation connection pattern as `_merge` / `_tag_conflicting`. The
+correctness guarantee is therefore narrower than atomicity and stated precisely in the next
+section.
 
 ## Error handling
 
-- If the graph/embedder is unreachable while gathering edges, raise `ResolveInfraError`
-  (the established pattern) → the job is marked `failed`; a stale or half-computed score is
-  never silently committed.
+- **The guarantee (not atomicity):** evidence is gathered *first* (Postgres read +
+  `count_stance_edges`); only if both reads succeed does the orchestrator issue a single
+  `UPDATE` writing confidence **and** tags together. So a claim row is never left with a
+  score updated but tags stale, or vice-versa — the row moves as one. If the graph read
+  fails, the orchestrator raises `ResolveInfraError` (the established pattern) *before* any
+  write → the job is marked `failed` and the row keeps its prior committed score. What is
+  *not* guaranteed is atomicity between the edge writes and the recompute; because recompute
+  is derived and idempotent, a crash between them is self-healing — the next recompute of
+  that claim reads the now-committed edges and converges to the correct score.
 - `α + β > 0` always holds (κ > 0); the pure core asserts it.
 - Idempotent by construction: re-running on unchanged evidence yields an identical score.
+  This is what makes the non-atomic, follow-on-write approach safe.
 
 ## Testing
 
@@ -155,7 +196,13 @@ commit atomically.
 
 ## Dependencies & follow-ups
 
-- M1 complete (claims, edges, `claim_sources`, resolve transaction) — satisfied.
+- M1 complete (claims table, `claim_sources`, stance edges written by `add_stance_edge`,
+  the resolve flow) — satisfied. Note M1 has **no** enclosing resolve transaction; this
+  design works with that reality (see "Error handling") rather than assuming one.
+- **New code this design introduces:** the pure `score_from_evidence` core, the
+  `count_stance_edges` graph primitive (no edge-count query exists in `claims_graph.py`
+  today), the `recompute_claim_confidence` orchestrator, the new `constants.py` entries,
+  and recompute call-sites in `resolve.py`.
 - The **reviewer-verdict slot** is designed here but only wired once M4 produces reviewer
   verdicts; until then `reviews` is always empty and the model is fully functional without
   it.
