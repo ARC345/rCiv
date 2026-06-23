@@ -42,7 +42,7 @@ This design spans three units with clear boundaries:
 ```python
 def score_from_evidence(
     prior: float,                  # p_type in [0,1], from get_initial_confidence_for_claim
-    direct_sources: list[Source],  # distinct sources backing this claim (post-merge), with repeats
+    direct_sources: list[SourceRef],   # sources backing this claim (post-merge), repeats included
     supporting: int,               # count of claims SUPPORTING this one
     contradicting: int,            # count of claims CONTRADICTING this one
     reviews: list[ReviewVerdict],  # reviewer verdicts (M4 slot; empty until then)
@@ -50,15 +50,36 @@ def score_from_evidence(
     """Pure, synchronous, no I/O. Returns confidence in [0,1]. Unit-testable in isolation."""
 ```
 
+The two input types are **new lightweight value objects defined in this module** (not
+existing DB/Pydantic models — the pure core must stay I/O-free and trivially constructible
+in tests):
+
+- `SourceRef = (source_id: str, source_type: str)`. `source_type` drives the
+  `w_authority` lookup; **`source_id` is the dedup key** for the self-corroboration
+  discount (two rows with the same `source_id` are "the same source"; same `source_type`
+  but different `source_id` are independent). The orchestrator builds this list from
+  `claim_sources` joined to `sources`.
+- `ReviewVerdict = (polarity: Literal["positive", "negative"])`. Positive adds
+  `w_review` to α, negative to β. Empty list until M4 — the only field the core needs.
+
 **2. Edge-count primitive (new graph unit)** — `backend/db/claims_graph.py`. The graph
 store (Neo4j via Graphiti) is the only place inbound stance edges live, and no function to
 *count* them exists today (only `add_claim_node` / `add_stance_edge`). This unit adds one:
 
 ```python
 async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
-    """Return (supporting, contradicting) — counts of inbound SUPPORTS / CONTRADICTS
+    """Return (supporting, contradicting) — counts of INBOUND SUPPORTS / CONTRADICTS
     edges on the given claim node. A Cypher/Graphiti query; the sole new graph read."""
 ```
+
+**Direction matters.** `add_stance_edge` writes edges *source → target* with the **new**
+claim as source and the **candidate** (the pre-existing claim being scored) as target. So
+"claims that support X" are edges whose *target* is X — the query counts inbound:
+`MATCH (c)-[r:SUPPORTS]->(x {uuid: $node_uuid})`, and likewise `CONTRADICTS`. **SUPERSEDES
+and CITES edges land on the same nodes and must be excluded** — only SUPPORTS/CONTRADICTS
+count as confidence evidence. (Consequence: a freshly created claim has only *outbound*
+edges, so it is scored from its prior + its own sources until later claims point at it —
+which is correct; a claim is not corroborated by the claims it itself supports.)
 
 **3. Async orchestrator** — `backend/scoring/confidence.py`:
 
@@ -156,7 +177,9 @@ Confidence is derived, so it recomputes exactly when a claim's evidence set chan
   incoming claim **and** every existing claim it newly SUPPORTS/CONTRADICTS (their evidence
   changed too). That second set is small and already bounded: it is the threshold-gated
   (`STANCE_SIMILARITY_THRESHOLD`) candidate set from the hybrid search, not the whole graph
-  — so the fan-out is a handful of recomputes, no batching machinery needed.
+  — so the fan-out is a handful of recomputes, no batching machinery needed. The peers are
+  known at the call-site by their `cand_claim_id` (carried alongside `cand_uuid` in each
+  verdict), so the call passes the **peer's `claim_id`** to `recompute_claim_confidence`.
 - **Reviewer verdict** (M4) — recompute the reviewed claim.
 - **Merge / merge-reversal** — recompute the canonical claim (its source set changed).
 
@@ -190,9 +213,17 @@ section.
 - **Properties** — corroboration is monotonic ↑ and bounded < 1; contradictions ↓;
   diminishing returns (Δ from the 5th source < Δ from the 2nd); score ∈ [0, 1] always.
 - **Tag derivation** — boundaries (0.30/0.31, 0.84/0.85); `conflicting` independent of band.
+- **`count_stance_edges`** — a small graph test: create two nodes + a SUPPORTS edge,
+  assert `(1, 0)`; add a SUPERSEDES edge, assert it is **not** counted.
 - **Integration** — submit claim → add an independent supporting claim → assert the score
   rises and `preliminary` → `verified` transition; add a contradicting claim → assert the
   `conflicting` tag appears and the score drops.
+- **Existing test to update:** `backend/tests/test_scoring.py` currently imports
+  `update_claim_confidence` and asserts it raises `NotImplementedError`
+  (`test_update_raises_not_implemented`). Deleting the function makes that a collection-time
+  `ImportError` that would break the whole module (including the passing
+  `test_initial_confidence`). The import line and that test must be removed and replaced
+  with the new `score_from_evidence` table-driven tests.
 
 ## Dependencies & follow-ups
 
