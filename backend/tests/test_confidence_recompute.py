@@ -2,7 +2,8 @@ import pytest
 
 from backend.db.postgres import get_pool
 from backend.db.graphiti_client import get_graphiti
-from backend.db.claims_graph import add_claim_node
+from backend.db.claims_graph import add_claim_node, add_stance_edge
+from backend.errors import ResolveInfraError
 from backend.scoring.confidence import recompute_claim_confidence
 
 pytestmark = pytest.mark.integration
@@ -68,3 +69,74 @@ async def test_recompute_writes_score_and_tags():
         ).fetchone()
     assert row[0] == pytest.approx(0.44)
     assert "preliminary" in row[1] and "conflicting" not in row[1]
+
+
+async def test_recompute_reflects_stance_edges():
+    pool = await get_pool()
+    graphiti = await get_graphiti()
+    if not await _stack_up(pool, graphiti):
+        pytest.skip("stack not up")
+
+    x = await add_claim_node(graphiti, "rc edge target", "empirical", "rc-edge-x", 0.4)
+    async with pool.connection() as conn:
+        cid = await _insert_claim(conn, "rc edge target", "empirical", x)
+        await _add_source(conn, cid, f"http://arxiv/edge/{cid}", "arxiv")
+        await conn.commit()
+    base = await recompute_claim_confidence(cid, pool, graphiti)
+
+    # a supporting peer raises the score
+    p = await add_claim_node(graphiti, "rc support peer", "empirical", "rc-edge-p", 0.4)
+    assert await add_stance_edge(graphiti, p, x, "supports", fact="p supports x")
+    higher = await recompute_claim_confidence(cid, pool, graphiti)
+    assert higher > base
+
+    # a contradicting peer lowers it and adds the conflicting tag
+    q = await add_claim_node(graphiti, "rc contra peer", "empirical", "rc-edge-q", 0.4)
+    assert await add_stance_edge(graphiti, q, x, "contradicts", fact="q contradicts x")
+    lower = await recompute_claim_confidence(cid, pool, graphiti)
+    assert lower < higher
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute("SELECT tags FROM claims WHERE id=%s", (cid,))
+        ).fetchone()
+    assert "conflicting" in row[0]
+
+
+async def test_graph_failure_raises_and_leaves_row_unchanged():
+    pool = await get_pool()
+    graphiti = await get_graphiti()
+    if not await _stack_up(pool, graphiti):
+        pytest.skip("stack not up")
+
+    x = await add_claim_node(graphiti, "rc fail target", "empirical", "rc-fail-x", 0.4)
+    async with pool.connection() as conn:
+        cid = await _insert_claim(conn, "rc fail target", "empirical", x)
+        await _add_source(conn, cid, f"http://arxiv/fail/{cid}", "arxiv")
+        await conn.commit()
+    await recompute_claim_confidence(cid, pool, graphiti)  # known-good baseline
+    async with pool.connection() as conn:
+        before = await (
+            await conn.execute(
+                "SELECT confidence, tags FROM claims WHERE id=%s", (cid,)
+            )
+        ).fetchone()
+
+    class _BrokenDriver:
+        @staticmethod
+        async def execute_query(*a, **k):
+            raise RuntimeError("graph down")
+
+    class _BrokenGraph:
+        driver = _BrokenDriver
+
+    with pytest.raises(ResolveInfraError):
+        await recompute_claim_confidence(cid, pool, _BrokenGraph)
+
+    async with pool.connection() as conn:
+        after = await (
+            await conn.execute(
+                "SELECT confidence, tags FROM claims WHERE id=%s", (cid,)
+            )
+        ).fetchone()
+    assert after[0] == before[0]
+    assert after[1] == before[1]
