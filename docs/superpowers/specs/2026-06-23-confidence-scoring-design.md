@@ -94,7 +94,9 @@ async def recompute_claim_confidence(claim_id: str, pool, graphiti) -> float:
 The orchestrator takes **both** `pool` and `graphiti` because evidence lives in two stores;
 a lone Postgres connection cannot reach the edges. It opens its own short-lived
 `pool.connection()`, matching the existing `_merge` / `_tag_conflicting` helpers in
-`resolve.py`.
+`resolve.py`. In that same read it pulls the claim's `graphiti_node_uuid` (already a column
+on the `claims` row) to pass to `count_stance_edges` — no separate graph lookup to resolve
+`claim_id` → node uuid.
 
 - `get_initial_confidence_for_claim(claim_type)` is unchanged; it now supplies the
   **prior** input rather than the final stored value.
