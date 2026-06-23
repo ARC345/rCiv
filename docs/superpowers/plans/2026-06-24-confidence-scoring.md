@@ -422,6 +422,45 @@ git commit -m "feat(confidence): count_stance_edges graph primitive (inbound SUP
 
 ---
 
+### Task 4b: Extract `ResolveInfraError` to a shared module (breaks the import cycle)
+
+The orchestrator (Task 5) must raise `ResolveInfraError`, but that class lives in `backend/resolve.py`, and Task 6 makes `resolve.py` import from `confidence.py`. Importing `ResolveInfraError` from `resolve.py` into `confidence.py` is therefore a **guaranteed circular import** (verified: `resolve.py` imports nothing from `backend.scoring` today, and `worker.py` does `from backend.resolve import run_resolve` at startup, triggering the partially-initialized-module error). Move the class to a dependency-free module first.
+
+**Files:**
+- Create: `backend/errors.py`
+- Modify: `backend/resolve.py` (delete the class, import it instead)
+
+- [ ] **Step 1: Create `backend/errors.py`**
+
+```python
+class ResolveInfraError(Exception):
+    """Infrastructure (graph / embedder / db) unavailable mid-resolve. The worker marks
+    the job failed rather than silently completing. Shared by resolve + scoring to avoid
+    a circular import."""
+```
+
+- [ ] **Step 2: Update `backend/resolve.py`** — delete the `class ResolveInfraError(Exception): ...` definition at line ~25 and add to the imports block:
+
+```python
+from backend.errors import ResolveInfraError
+```
+
+(Its two raise-sites at ~line 113 and ~207 are unchanged; nothing outside `resolve.py` imports the name, so no other call-sites need touching.)
+
+- [ ] **Step 3: Run the existing resolve/worker tests to verify the move is clean**
+
+Run: `pixi run pytest backend/tests/ -k "resolve or worker" -v`
+Expected: no new failures (this is a pure move — existing behavior unchanged).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add backend/errors.py backend/resolve.py
+git commit -m "refactor: extract ResolveInfraError to backend/errors.py (shared, no cycle)"
+```
+
+---
+
 ### Task 5: `recompute_claim_confidence` orchestrator
 
 Gathers evidence and writes score + tags in one UPDATE. Reads the claim's `graphiti_node_uuid`, `claim_type`, `tags` from the row; builds `SourceRef`s from `claim_sources` joined to `sources`; counts edges via `count_stance_edges`; `reviews=[]` (M4 slot). Raises `ResolveInfraError` if the graph read fails — **before** any write.
@@ -453,7 +492,8 @@ async def _stack_up(pool, graphiti) -> bool:
         return False
 
 
-async def _insert_claim(conn, text, ctype, node_uuid, tags="{preliminary}"):
+async def _insert_claim(conn, text, ctype, node_uuid, tags=None):
+    tags = tags if tags is not None else ["preliminary"]
     row = await (
         await conn.execute(
             "INSERT INTO claims (text, claim_type, confidence, tags, status, graphiti_node_uuid) "
@@ -511,7 +551,7 @@ Expected: FAIL — `cannot import name 'recompute_claim_confidence'`.
 
 ```python
 from backend.db.claims_graph import count_stance_edges
-from backend.resolve import ResolveInfraError  # if import cycle, see note below
+from backend.errors import ResolveInfraError  # shared module — see Task 4b
 
 
 async def recompute_claim_confidence(claim_id: str, pool, graphiti) -> float:
@@ -559,7 +599,7 @@ async def recompute_claim_confidence(claim_id: str, pool, graphiti) -> float:
     return score
 ```
 
-> **Import-cycle note:** `resolve.py` already imports from `backend.scoring`. If importing `ResolveInfraError` from `backend.resolve` into `confidence.py` creates a cycle, move `ResolveInfraError` to `backend/scoring/__init__.py` or a small `backend/errors.py` and import it from there in both modules. Decide when the cycle actually appears — verify with `pixi run pytest backend/tests/test_confidence_recompute.py`.
+> **Cycle already handled:** `ResolveInfraError` was moved to `backend/errors.py` in Task 4b, so this top-level import does not create a cycle. Do not import it from `backend.resolve`.
 
 - [ ] **Step 4: Run to verify pass**
 
@@ -616,10 +656,10 @@ async def test_supporting_claim_raises_confidence_and_tags(monkeypatch):
     assert "conflicting" in row[0]
 ```
 
-- [ ] **Step 2: Run to verify fail (or pass for the recompute path) — confirm the conflicting assertion fails without wiring**
+- [ ] **Step 2: Run the new test (regression guard — note it is NOT a red→green gate for the wiring)**
 
 Run: `pixi run pytest backend/tests/test_confidence_recompute.py -v -m integration`
-Expected: the new test PASSES on the direct-recompute assertions (recompute already works from Task 5). This test mainly guards regression; the resolve-wiring below is what makes recompute fire automatically in production. If it passes already, that confirms recompute is correct; proceed to wire the call-sites.
+Expected: PASS. Be explicit about why: this test calls `recompute_claim_confidence` **directly**, so it already passes from Task 5 and does not fail-then-pass on the Step 3 wiring. The wiring in Step 3 (making recompute fire automatically inside `run_resolve`) is therefore **not** covered by a dedicated failing test here — it is verified by the full end-to-end resolve path in Step 4's suite run and by reading the call-site. If you want a true red→green gate for the wiring, add an assertion that submits a claim through `POST /claims` + runs the worker and checks the stored confidence changed; that is heavier and optional. Proceed to wire the call-sites.
 
 - [ ] **Step 3: Wire `recompute_claim_confidence` into `run_resolve`**
 
@@ -640,6 +680,8 @@ b) After the `for cand_claim_id, cand_uuid, stance, cand_text, _cand_type in ver
 ```
 
 > `recompute_claim_confidence` re-derives the conflicting tag itself, so it is consistent with (not in conflict with) the existing `_tag_conflicting` call. Leave `_tag_conflicting` in place — it emits the `claim.tag_changed` event; recompute then converges the tag set. (If a duplicate `conflicting` ever appears, switch the UPDATE to write a de-duplicated array — `derive_tags` already returns one per slot, so this should not happen.)
+>
+> **Error path / self-healing:** if a *peer* recompute raises `ResolveInfraError` after the incoming claim's edges are already committed, the worker marks the job `failed` (it catches all exceptions). On retry, because recompute is idempotent over the now-committed edges, every claim re-derives to the same correct score — no double-counting, no stale partial. This is the spec's "self-healing" guarantee in practice.
 
 - [ ] **Step 4: Run the full suite**
 
