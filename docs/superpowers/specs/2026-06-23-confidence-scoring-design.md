@@ -68,18 +68,29 @@ store (Neo4j via Graphiti) is the only place inbound stance edges live, and no f
 
 ```python
 async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
-    """Return (supporting, contradicting) — counts of INBOUND SUPPORTS / CONTRADICTS
-    edges on the given claim node. A Cypher/Graphiti query; the sole new graph read."""
+    """Return (supporting, contradicting) confidence-evidence counts for a claim node.
+    Support is DIRECTIONAL (inbound SUPPORTS only); contradiction is SYMMETRIC (CONTRADICTS
+    in both directions). SUPERSEDES / CITES excluded. The sole new graph read."""
 ```
 
-**Direction matters.** `add_stance_edge` writes edges *source → target* with the **new**
-claim as source and the **candidate** (the pre-existing claim being scored) as target. So
-"claims that support X" are edges whose *target* is X — the query counts inbound:
-`MATCH (c)-[r:SUPPORTS]->(x {uuid: $node_uuid})`, and likewise `CONTRADICTS`. **SUPERSEDES
-and CITES edges land on the same nodes and must be excluded** — only SUPPORTS/CONTRADICTS
-count as confidence evidence. (Consequence: a freshly created claim has only *outbound*
-edges, so it is scored from its prior + its own sources until later claims point at it —
-which is correct; a claim is not corroborated by the claims it itself supports.)
+**Support is directional; contradiction is symmetric.** `add_stance_edge` writes edges
+*source → target* with the **new** claim as source and the **candidate** as target.
+
+- **SUPPORTS — inbound only.** "Claims that support X" are edges whose *target* is X:
+  `MATCH (c)-[s:RELATES_TO]->(x {uuid}) WHERE s.name='SUPPORTS'`. Corroboration is
+  directional — a claim is *not* corroborated by the claims it itself supports, so a fresh
+  claim with only outbound SUPPORTS is scored from prior + its own sources until later
+  claims point at it.
+- **CONTRADICTS — both directions.** A claim is *party to a conflict* regardless of which
+  side raised it. Counting inbound-only would be wrong: in `run_resolve` the **incoming**
+  claim is the *source* of its contradicts edge (outbound), so an inbound-only count would
+  return 0 for it and `derive_tags` would strip the `conflicting` tag that
+  `_tag_conflicting` sets on both claims — a silent inconsistency. So CONTRADICTS is counted
+  symmetrically (`MATCH (x {uuid})-[k:RELATES_TO]-(:Entity) WHERE k.name='CONTRADICTS'`,
+  each edge counted once). This keeps recompute consistent with `_tag_conflicting` and with
+  M1's "tag the conflicting pair" semantics, and means a contradiction lowers the
+  confidence of *both* claims (both are now contested).
+- **SUPERSEDES and CITES are excluded** — not confidence evidence.
 
 **3. Async orchestrator** — `backend/scoring/confidence.py`:
 
