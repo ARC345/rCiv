@@ -91,22 +91,27 @@ async def add_stance_edge(
 
 
 async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
-    """Return (supporting, contradicting): counts of INBOUND SUPPORTS / CONTRADICTS
-    edges on the claim node. SUPERSEDES / CITES are excluded — not confidence evidence."""
+    """Return (supporting, contradicting) confidence-evidence counts for a claim node.
+
+    Support is DIRECTIONAL — only inbound SUPPORTS count (a claim is corroborated by
+    claims that point at it). Contradiction is SYMMETRIC — a claim is party to a conflict
+    regardless of edge direction, so CONTRADICTS edges are counted in both directions.
+    This keeps recompute's `conflicting` tag consistent with resolve._tag_conflicting,
+    which flags both claims in a contradicting pair. SUPERSEDES / CITES are excluded.
+    """
     query = """
-    MATCH (c:Entity)-[e:RELATES_TO]->(x:Entity {uuid: $uuid})
-    WHERE e.name IN ['SUPPORTS', 'CONTRADICTS']
-    RETURN e.name AS name, count(*) AS n
+    MATCH (x:Entity {uuid: $uuid})
+    OPTIONAL MATCH (c:Entity)-[s:RELATES_TO]->(x) WHERE s.name = 'SUPPORTS'
+    WITH x, count(s) AS supporting
+    OPTIONAL MATCH (x)-[k:RELATES_TO]-(:Entity) WHERE k.name = 'CONTRADICTS'
+    RETURN supporting, count(k) AS contradicting
     """
     result = await graphiti.driver.execute_query(query, uuid=node_uuid)
-    supporting = contradicting = 0
     try:
         records = result.records
     except AttributeError:
         records, _, _ = result
-    for record in records:
-        if record["name"] == "SUPPORTS":
-            supporting = record["n"]
-        elif record["name"] == "CONTRADICTS":
-            contradicting = record["n"]
-    return supporting, contradicting
+    if not records:
+        return 0, 0
+    rec = records[0]
+    return rec["supporting"], rec["contradicting"]

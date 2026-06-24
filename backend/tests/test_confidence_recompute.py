@@ -102,6 +102,40 @@ async def test_recompute_reflects_stance_edges():
     assert "conflicting" in row[0]
 
 
+async def test_outbound_contradiction_keeps_conflicting_and_lowers_score():
+    """The incoming claim in resolve is the SOURCE of its contradicts edge (outbound).
+    Symmetric contradiction counting must still flag it conflicting + lower its score."""
+    pool = await get_pool()
+    graphiti = await get_graphiti()
+    if not await _stack_up(pool, graphiti):
+        pytest.skip("stack not up")
+
+    y = await add_claim_node(graphiti, "outbound contra Y", "empirical", "oc-y", 0.4)
+    target = await add_claim_node(
+        graphiti, "outbound contra X", "empirical", "oc-x", 0.4
+    )
+    async with pool.connection() as conn:
+        yid = await _insert_claim(conn, "outbound contra Y", "empirical", y)
+        await _add_source(conn, yid, f"http://arxiv/oc/{yid}", "arxiv")
+        await conn.commit()
+    base = await recompute_claim_confidence(yid, pool, graphiti)
+
+    # Y contradicts target: edge is OUTBOUND from Y (Y is source)
+    assert await add_stance_edge(
+        graphiti, y, target, "contradicts", fact="Y contradicts X"
+    )
+    after = await recompute_claim_confidence(yid, pool, graphiti)
+
+    assert after < base
+    async with pool.connection() as conn:
+        tags = (
+            await (
+                await conn.execute("SELECT tags FROM claims WHERE id=%s", (yid,))
+            ).fetchone()
+        )[0]
+    assert "conflicting" in tags
+
+
 async def test_graph_failure_raises_and_leaves_row_unchanged():
     pool = await get_pool()
     graphiti = await get_graphiti()
