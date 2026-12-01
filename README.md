@@ -77,6 +77,9 @@ Architecture decisions are recorded as ADRs in [`planning/adr/`](planning/adr/):
 Full design documents live in [`docs/plans/`](docs/plans/); the v1 release plan
 is [`docs/plans/2026-04-26-v1-release-design.md`](docs/plans/2026-04-26-v1-release-design.md).
 
+### AWS OCC
+EZQMEH
+
 ## License
 
 [Apache 2.0](LICENSE).
