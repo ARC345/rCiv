@@ -1,10 +1,15 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.auth import require_role
 from backend.db.graphiti_client import get_graphiti
 from backend.db.agents_graph import add_agent_node, add_retirement_edge
 
-router = APIRouter(prefix="/civilization", tags=["civilization"])
+router = APIRouter(
+    prefix="/civilization",
+    tags=["civilization"],
+    dependencies=[Depends(require_role("admin"))],
+)
 
 
 class AgentIdentity(BaseModel):
@@ -18,9 +23,6 @@ class RetireBody(BaseModel):
     legacy_summary: str | None = None
 
 
-# TODO(M3 auth): privileged — must require an admin/shared-secret key before the
-# civ is extracted to its own repo. This is the first graph-write path open to an
-# external service (see spec §7).
 @router.post("/agents", status_code=201)
 async def write_agent_identity(agent: AgentIdentity):
     g = await get_graphiti()

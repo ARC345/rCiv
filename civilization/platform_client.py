@@ -1,13 +1,21 @@
 """HTTP client for the Platform API — the civ's only seam to the backend."""
 
 import httpx
-from civilization.config import PLATFORM_URL
+from civilization.config import PLATFORM_API_KEY, PLATFORM_URL
 
 
 class PlatformClient:
-    def __init__(self, base_url: str = PLATFORM_URL, transport=None):
+    def __init__(
+        self,
+        base_url: str = PLATFORM_URL,
+        transport=None,
+        api_key: str = PLATFORM_API_KEY,
+    ):
         self._http = httpx.AsyncClient(
-            base_url=base_url, timeout=30, transport=transport
+            base_url=base_url,
+            timeout=30,
+            transport=transport,
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
         )
 
     async def aclose(self) -> None:

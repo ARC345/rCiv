@@ -1,11 +1,12 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
+from civilization.api.auth import require_key
 from civilization.db import get_conn
 from civilization.platform_client import PlatformClient
 from civilization.hospital.service import birth_agent, retire_agent
 
-router = APIRouter(tags=["hospital"])
+router = APIRouter(tags=["hospital"], dependencies=[Depends(require_key)])
 
 
 class BirthRequest(BaseModel):

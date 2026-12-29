@@ -4,15 +4,20 @@ import logging
 
 import httpx
 
-from ingest.config import API_BASE
+from ingest.config import API_BASE, API_KEY
 
 logger = logging.getLogger(__name__)
 
 
 class PlatformClient:
-    def __init__(self, base_url: str = API_BASE, transport=None):
+    def __init__(
+        self, base_url: str = API_BASE, transport=None, api_key: str = API_KEY
+    ):
         self._http = httpx.AsyncClient(
-            base_url=base_url, timeout=30, transport=transport
+            base_url=base_url,
+            timeout=30,
+            transport=transport,
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
         )
 
     async def aclose(self) -> None:

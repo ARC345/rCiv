@@ -39,3 +39,16 @@ async def test_retire_agent_identity_posts_to_node_path():
     await c.retire_agent_identity("node-1", legacy_summary="ok")
     assert seen["path"] == "/civilization/agents/node-1/retire"
     await c.aclose()
+
+
+async def test_sends_api_key():
+    seen = {}
+
+    def handler(request):
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={"node_uuid": "node-1"})
+
+    c = PlatformClient(transport=_transport(handler), api_key="k1")
+    await c.retire_agent_identity("node-1")
+    assert seen["auth"] == "Bearer k1"
+    await c.aclose()

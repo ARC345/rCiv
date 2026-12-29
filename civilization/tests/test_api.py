@@ -25,6 +25,8 @@ def client(monkeypatch):
 
     monkeypatch.setattr(h, "retire_agent", fake_retire)
 
+    monkeypatch.setattr("civilization.config.CIV_API_KEY", "civ-key")
+
     from civilization.api.app import app
     from civilization.db import get_conn
 
@@ -33,7 +35,7 @@ def client(monkeypatch):
 
     app.dependency_overrides[get_conn] = fake_conn
 
-    yield TestClient(app)
+    yield TestClient(app, headers={"Authorization": "Bearer civ-key"})
     app.dependency_overrides.clear()
 
 
@@ -68,3 +70,16 @@ def test_retire_unknown_agent_404(client):
 def test_retire_graph_failure_502(client):
     r = client.post("/hospital/retire/graph-down", json={})
     assert r.status_code == 502
+
+
+@pytest.mark.parametrize("path", ["/hospital/birth", "/hospital/retire/agent-uuid-1"])
+@pytest.mark.parametrize("header", ["", "Bearer wrong"])
+def test_lifecycle_calls_need_the_key(client, path, header):
+    r = client.post(path, json={}, headers={"Authorization": header})
+    assert r.status_code == 401
+
+
+def test_no_configured_key_fails_closed(client, monkeypatch):
+    monkeypatch.setattr("civilization.config.CIV_API_KEY", "")
+    r = client.post("/hospital/birth", json={"type": "researcher", "domain": "cs.AI"})
+    assert r.status_code == 503
