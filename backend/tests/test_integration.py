@@ -24,7 +24,11 @@ def _client():
 
 
 def _node(claim_id, uuid, name):
-    return SimpleNamespace(attributes={"claim_id": claim_id}, uuid=uuid, name=name)
+    return SimpleNamespace(
+        attributes={"claim_id": claim_id, "claim_type": BASE["claim_type"]},
+        uuid=uuid,
+        name=name,
+    )
 
 
 def _fake_graphiti(nodes):
@@ -121,6 +125,10 @@ async def test_equivalent_second_submission_merges(db_available):
             patch(
                 "backend.resolve.ClaimStanceAgent.run",
                 new=AsyncMock(return_value="equivalent"),
+            ),
+            patch(
+                "backend.resolve.MergeConfirmAgent.run",
+                new=AsyncMock(return_value=True),
             ),
         ):
             await run_resolve(b_id)

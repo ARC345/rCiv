@@ -1,8 +1,11 @@
+import logging
+
 import pytest
 from backend.db.graphiti_client import init_graphiti, close_graphiti
 from backend.db.postgres import init_pool, get_pool
 from backend.db.init import init_postgres
 
+logger = logging.getLogger(__name__)
 _db_error = None
 
 
@@ -12,10 +15,15 @@ async def db_setup():
     _db_error = None
     try:
         await init_pool()
-        await init_graphiti()
         await init_postgres()
     except Exception as e:
         _db_error = e
+    # Neo4j is optional: most tests replace the graph with a fake. Tests that need
+    # the real graph check for it themselves.
+    try:
+        await init_graphiti()
+    except Exception as e:
+        logger.warning("Neo4j unavailable for tests: %s", e)
     yield
     try:
         pool = await get_pool()
