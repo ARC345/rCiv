@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev, master, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_DB: ras, POSTGRES_USER: ras, POSTGRES_PASSWORD: password }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ras" --health-interval 5s --health-retries 20
+      neo4j:
+        image: neo4j:5.26-community
+        env: { NEO4J_AUTH: neo4j/password }
+        ports: ["7687:7687"]
+        options: >-
+          --health-cmd "wget -q -O /dev/null http://127.0.0.1:7474" --health-interval 5s --health-retries 30
+    env:
+      NEO4J_PASSWORD: password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with: { pixi-version: v0.87.0, locked: true, cache: true }
+      - run: pixi run lint
+      - run: pixi run fmt-check
+      # No LLM keys here: the embedder evaluation tests skip themselves.
+      - run: pixi run test -rs
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: deploy/smoke-test.sh

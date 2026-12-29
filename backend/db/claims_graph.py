@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid5
 
 from graphiti_core.edges import EntityEdge
 from graphiti_core.nodes import EntityNode
@@ -20,6 +21,12 @@ STANCE_TO_RELATION = {
 GROUP_ID = "claims"
 
 
+def _stable_uuid(*parts: str) -> str:
+    """Same input, same ID: Graphiti saves with MERGE on the uuid, so a retry or a
+    challenge updates the node or edge and does not add a duplicate."""
+    return str(uuid5(NAMESPACE_URL, "rciv:" + ":".join(str(p) for p in parts)))
+
+
 async def add_claim_node(
     graphiti, claim_text, claim_type, claim_id, confidence
 ) -> str | None:
@@ -27,6 +34,7 @@ async def add_claim_node(
     resolved by the worker before this is ever called. Returns node UUID or None."""
     now = datetime.now(timezone.utc)
     node = EntityNode(
+        uuid=_stable_uuid("claim", claim_id),
         name=claim_text,
         labels=["Claim", claim_type],
         summary=claim_text,
@@ -65,6 +73,7 @@ async def add_stance_edge(
         return False
     now = datetime.now(timezone.utc)
     edge = EntityEdge(
+        uuid=_stable_uuid("edge", source_claim_uuid, relation, target_claim_uuid),
         name=relation,
         fact=fact or f"{source_claim_uuid} {relation.lower()} {target_claim_uuid}",
         source_node_uuid=source_claim_uuid,
@@ -88,3 +97,30 @@ async def add_stance_edge(
             e,
         )
         return False
+
+
+async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
+    """Return (supporting, contradicting) confidence-evidence counts for a claim node.
+
+    Support is DIRECTIONAL — only inbound SUPPORTS count (a claim is corroborated by
+    claims that point at it). Contradiction is SYMMETRIC — a claim is party to a conflict
+    regardless of edge direction, so CONTRADICTS edges are counted in both directions.
+    This keeps recompute's `conflicting` tag consistent with resolve._tag_conflicting,
+    which flags both claims in a contradicting pair. SUPERSEDES / CITES are excluded.
+    """
+    query = """
+    MATCH (x:Entity {uuid: $uuid})
+    OPTIONAL MATCH (c:Entity)-[s:RELATES_TO]->(x) WHERE s.name = 'SUPPORTS'
+    WITH x, count(s) AS supporting
+    OPTIONAL MATCH (x)-[k:RELATES_TO]-(:Entity) WHERE k.name = 'CONTRADICTS'
+    RETURN supporting, count(k) AS contradicting
+    """
+    result = await graphiti.driver.execute_query(query, uuid=node_uuid)
+    try:
+        records = result.records
+    except AttributeError:
+        records, _, _ = result
+    if not records:
+        return 0, 0
+    rec = records[0]
+    return rec["supporting"], rec["contradicting"]

@@ -15,11 +15,18 @@ from pathlib import Path
 
 import pytest
 
+from backend.config import settings
 from backend.scoring.ranking import cosine_similarity
 
 FIXTURES_PATH = Path(__file__).parent / "fixtures" / "claim_pairs.json"
 SAME_THRESHOLD = 0.92
 RELATED_THRESHOLD = 0.75
+
+
+# Without a key, the platform uses a stub that gives all texts the same vector.
+needs_embedder = pytest.mark.skipif(
+    not settings.gemini_api_key, reason="needs GEMINI_API_KEY"
+)
 
 
 def load_pairs():
@@ -46,6 +53,7 @@ def test_fixture_has_both_contradiction_types():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@needs_embedder
 @pytest.mark.xfail(
     reason="Embedder calibration: current embedding model scores some paraphrase pairs "
     "(~0.87) below the legacy SAME_THRESHOLD=0.92. This threshold is from the old "
@@ -77,6 +85,7 @@ async def test_same_pairs_have_high_similarity():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@needs_embedder
 async def test_contradiction_pairs_not_merged():
     """
     Contradiction pairs have high similarity — this test documents the threshold
@@ -104,6 +113,7 @@ async def test_contradiction_pairs_not_merged():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@needs_embedder
 async def test_unrelated_pairs_have_low_similarity():
     """Unrelated pairs should fall below RELATED_THRESHOLD."""
     try:
@@ -126,6 +136,7 @@ async def test_unrelated_pairs_have_low_similarity():
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@needs_embedder
 async def test_print_similarity_report():
     """
     Prints a full similarity report for all pairs.

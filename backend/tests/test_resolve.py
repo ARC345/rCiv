@@ -6,6 +6,17 @@ import pytest
 from backend.db.postgres import get_pool
 
 
+@pytest.fixture(autouse=True)
+def _stub_recompute_confidence():
+    # These tests mock the graph (fake graphiti has no .driver). Confidence recompute
+    # reads the real graph and is covered by test_confidence_recompute.py; stub it so
+    # resolve's edge/merge/tag logic is tested in isolation.
+    with patch(
+        "backend.resolve.recompute_claim_confidence", new=AsyncMock(return_value=0.0)
+    ):
+        yield
+
+
 async def _mk_source(conn, url):
     r = await conn.execute(
         "INSERT INTO sources (url, source_type) VALUES (%s,'url') "
@@ -327,3 +338,46 @@ async def test_resolve_merged_tombstone_is_skipped(db_available):
             )
         ).fetchone()
     assert row[0] == "merged" and row[1] is None
+
+
+async def test_edge_failure_keeps_claim_pending_then_retry_completes(db_available):
+    from backend.errors import ResolveInfraError
+    from backend.resolve import run_resolve
+
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        s1 = await _mk_source(conn, "https://ex.com/r-retry-a")
+        s2 = await _mk_source(conn, "https://ex.com/r-retry-b")
+        peer = await _mk_claim(
+            conn, s1, "Peer", status="resolved", node_uuid="node-retry-peer"
+        )
+        pending = await _mk_claim(conn, s2, "Claim with a failed edge")
+
+    async def status():
+        async with pool.connection() as conn:
+            return (
+                await (
+                    await conn.execute(
+                        "SELECT status FROM claims WHERE id=%s", (pending,)
+                    )
+                ).fetchone()
+            )[0]
+
+    g = _fake_graphiti([_node(peer, "node-retry-peer", "Peer")])
+    node = AsyncMock(return_value="node-retry")
+    edge = AsyncMock(side_effect=[False, True])
+    with (
+        patch("backend.resolve.get_graphiti", new=AsyncMock(return_value=g)),
+        patch(
+            "backend.resolve.ClaimStanceAgent.run",
+            new=AsyncMock(return_value="supports"),
+        ),
+        patch("backend.resolve.add_claim_node", new=node),
+        patch("backend.resolve.add_stance_edge", new=edge),
+    ):
+        with pytest.raises(ResolveInfraError):
+            await run_resolve(pending)
+        assert await status() == "pending"
+        await run_resolve(pending)
+    assert await status() == "resolved"
+    assert node.await_count == 1
