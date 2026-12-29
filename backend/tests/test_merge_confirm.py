@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock, patch
 
+from backend.agents.base import LLMUnavailableError
 from backend.agents.merge_confirm import MergeConfirmAgent
 from backend.config import settings
 
@@ -56,3 +57,11 @@ async def test_source_context_in_prompt(agent):
         )
     user_prompt = mock.await_args.args[1]
     assert "Paper One" in user_prompt and "Paper Two" in user_prompt
+
+
+async def test_llm_outage_raises(agent):
+    with patch(
+        "backend.agents.base.acompletion", new=AsyncMock(side_effect=OSError("down"))
+    ):
+        with pytest.raises(LLMUnavailableError):
+            await agent.run(claim_a="A", claim_b="B")
