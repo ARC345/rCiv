@@ -80,3 +80,18 @@ async def test_submit_claim_failure_returns_false():
     )
     assert ok is False
     await c.aclose()
+
+
+async def test_sends_api_key():
+    seen = {}
+
+    def handler(request):
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(404)
+
+    c = PlatformClient(
+        base_url="http://test", transport=httpx.MockTransport(handler), api_key="k1"
+    )
+    await c.source_already_seeded("https://arxiv.org/abs/1")
+    assert seen["auth"] == "Bearer k1"
+    await c.aclose()

@@ -258,3 +258,37 @@ async def test_claims_filter_by_arxiv_seed_tag():
         r = await c.get("/claims", params={"tag": "arxiv-seed"})
     assert r.status_code == 200
     assert any("arxiv-seed" in i["tags"] for i in r.json()["items"])
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/claims/not-a-uuid"),
+        ("GET", "/claims?source_id=not-a-uuid"),
+        ("POST", "/claims/not-a-uuid/challenge"),
+        ("GET", "/sources/not-a-uuid"),
+    ],
+)
+async def test_malformed_id_is_422(method, path):
+    async with client() as c:
+        assert (await c.request(method, path)).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"text": ""},
+        {"text": "x" * 2001},
+        {"supersedes_id": "not-a-uuid"},
+        {"supersedes_id": "00000000-0000-0000-0000-000000000000"},
+    ],
+)
+async def test_invalid_claim_input_is_422(extra):
+    async with client() as c:
+        assert (await c.post("/claims", json={**BASE, **extra})).status_code == 422
+
+
+async def test_oversized_query_is_422():
+    async with client() as c:
+        r = await c.post("/query", json={"query": "x" * 2001})
+    assert r.status_code == 422

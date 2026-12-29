@@ -1,6 +1,6 @@
 import logging
 
-from backend.agents.base import BaseAgent
+from backend.agents.base import BaseAgent, LLMUnavailableError
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,8 @@ Respond with valid JSON only, no prose, no markdown:
 class MergeConfirmAgent(BaseAgent):
     """Second-stage gate on `equivalent` stance verdicts, run on a stronger model.
 
-    Any failure returns False — the conservative, no-merge side."""
+    An unusable answer returns False — the conservative, no-merge side. An LLM outage
+    raises LLMUnavailableError, so that the job runs again."""
 
     def __init__(self):
         super().__init__()
@@ -49,6 +50,8 @@ class MergeConfirmAgent(BaseAgent):
         try:
             result = await self._call_llm_json(_SYSTEM_PROMPT, "\n".join(lines))
             return result.get("equivalent") is True
+        except LLMUnavailableError:
+            raise
         except Exception as e:
             logger.error("MergeConfirmAgent failed (defaulting to no-merge): %s", e)
             return False
