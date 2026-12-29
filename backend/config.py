@@ -33,10 +33,12 @@ class Settings(BaseSettings):
     graphiti_embed_dim: int = 3072
 
     # Background worker
-    worker_concurrency: int = 2
     worker_poll_interval: int = 10  # seconds between queue polls
     resolve_job_delay: float = 2.0  # seconds between resolve jobs (rate-limit LLM)
     resolve_top_k: int = 10  # candidate nodes retrieved per resolve
+
+    # Webhooks: permit http and internal addresses. Local development only.
+    webhook_allow_private: bool = False
 
     # External APIs
     semantic_scholar_api_key: str = ""
