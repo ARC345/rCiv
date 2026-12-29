@@ -27,20 +27,27 @@ pixi install && pixi run install   # deps + env + git hooks
 cp .env.example .env               # fill in API keys
 
 docker compose up -d               # Neo4j + PostgreSQL
+pixi run create-key --role owner --name me   # shows your API key once
 pixi run dev                       # API at http://localhost:8000
 ```
+
+To install the platform on a server, see [`docs/deployment.md`](docs/deployment.md).
 
 ## Commands
 
 ```bash
 pixi run dev        # Start API server (hot-reload, port 8000)
 pixi run test       # Run test suite
+pixi run create-key --role <role> --name <name>   # Make an API key
 pixi run lint       # Check code
 pixi run fmt        # Format code
 docker compose up -d / down
 ```
 
 ## API
+
+Send `Authorization: Bearer <key>` with each request. The roles are `viewer`, `contributor`,
+`admin` and `owner`; see [`docs/deployment.md`](docs/deployment.md#access-keys).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -49,18 +56,19 @@ docker compose up -d / down
 | `GET` | `/claims/{id}` | Get a claim |
 | `POST` | `/claims/{id}/challenge` | Challenge a claim |
 | `POST` | `/query` | RAG query over the knowledge graph |
-| `GET` | `/sources` | List sources |
+| `GET` | `/sources?url=` | Find a source by URL |
 | `GET` | `/sources/{id}` | Get a source |
-| `POST` | `/webhooks` | Register an event webhook |
+| `POST` `GET` `DELETE` | `/webhooks` | Manage event webhooks |
+| `POST` `GET` `DELETE` | `/auth/keys` | Manage API keys |
 | `GET` | `/stats` | Platform statistics |
-| `GET` | `/health` | Health check |
+| `GET` | `/health`, `/ready` | Liveness and readiness (public) |
 
 Privileged civilization-integration endpoints (`POST /civilization/agents`,
 `POST /civilization/agents/{uuid}/retire`) are also exposed for the agent swarm.
 
-> **Status:** confidence scoring and auth/roles are deferred (M3+); claim
-> submission, canonical resolution, conflict detection, challenge, RAG query,
-> and the event/webhook layer are implemented.
+> **Status:** claim submission, canonical resolution, conflict detection, challenge,
+> confidence scoring, RAG query, API keys with roles, and webhooks are implemented.
+> The Court, the agent loop and the frontend are not.
 
 ## Design
 
