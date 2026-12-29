@@ -8,7 +8,12 @@ from pydantic import BaseModel, Field
 from backend.agents.base import export_llm_keys
 from backend.auth import require_role
 from backend.config import settings
-from backend.constants import LLM_RETRIES, LLM_TIMEOUT_SECONDS, QUERY_DEFAULT_LIMIT
+from backend.constants import (
+    LLM_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    QUERY_DEFAULT_LIMIT,
+    QUERY_MAX_LENGTH,
+)
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 from backend.resolve import (
@@ -24,7 +29,7 @@ export_llm_keys()
 
 
 class QueryRequest(BaseModel):
-    query: str
+    query: str = Field(min_length=1, max_length=QUERY_MAX_LENGTH)
     limit: int = Field(default=QUERY_DEFAULT_LIMIT, ge=1, le=100)
 
 

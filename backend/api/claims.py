@@ -1,9 +1,16 @@
 import logging
 from typing import Optional
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from psycopg.errors import ForeignKeyViolation
+from pydantic import BaseModel, Field
 from backend.auth import Principal, require_role
-from backend.constants import CLAIMS_DEFAULT_LIMIT
+from backend.constants import (
+    CLAIM_MAX_LENGTH,
+    CLAIMS_DEFAULT_LIMIT,
+    TITLE_MAX_LENGTH,
+    URL_MAX_LENGTH,
+)
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
 
@@ -26,13 +33,13 @@ _CLAIM_SELECT = """
 
 
 class ClaimSubmission(BaseModel):
-    text: str
-    source_url: str
+    text: str = Field(min_length=1, max_length=CLAIM_MAX_LENGTH)
+    source_url: str = Field(min_length=1, max_length=URL_MAX_LENGTH)
     source_type: str = "url"
-    source_title: Optional[str] = None
+    source_title: Optional[str] = Field(default=None, max_length=TITLE_MAX_LENGTH)
     claim_type: str
     constitutional: bool = False
-    supersedes_id: Optional[str] = None
+    supersedes_id: Optional[UUID] = None
 
 
 class ClaimResponse(BaseModel):
@@ -128,8 +135,8 @@ async def submit_claim(
 
             result = await conn.execute(_CLAIM_SELECT + " WHERE c.id = %s", (claim_id,))
             row = await result.fetchone()
-    except HTTPException:
-        raise
+    except ForeignKeyViolation:
+        raise HTTPException(422, "supersedes_id does not name an existing claim")
     except Exception as e:
         logger.error("submit_claim failed: %s", e)
         raise HTTPException(500, "Failed to store claim")
@@ -176,7 +183,7 @@ class MergedTombstone(BaseModel):
 async def list_claims(
     claim_type: Optional[str] = Query(None),
     tag: Optional[str] = Query(None),
-    source_id: Optional[str] = Query(None),
+    source_id: Optional[UUID] = Query(None),
     source_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
@@ -236,7 +243,7 @@ async def list_claims(
 
 
 @router.get("/{claim_id}")
-async def get_claim(claim_id: str):
+async def get_claim(claim_id: UUID):
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
@@ -301,7 +308,7 @@ class ChallengeResponse(BaseModel):
     response_model=ChallengeResponse,
     dependencies=[Depends(require_role("contributor"))],
 )
-async def challenge_claim(claim_id: str):
+async def challenge_claim(claim_id: UUID):
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
@@ -351,12 +358,12 @@ async def challenge_claim(claim_id: str):
             "claim.challenged",
             {
                 "claim_id": str(target),
-                "requested_id": claim_id,
+                "requested_id": str(claim_id),
                 "job_id": str(job[0]),
             },
         )
     except Exception:
         pass
     return ChallengeResponse(
-        job_id=str(job[0]), claim_id=str(target), requested_id=claim_id
+        job_id=str(job[0]), claim_id=str(target), requested_id=str(claim_id)
     )

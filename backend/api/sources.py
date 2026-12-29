@@ -1,4 +1,6 @@
 import logging
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from backend.auth import require_role
@@ -55,7 +57,7 @@ async def lookup_source(url: str = Query(..., min_length=1)):
 
 
 @router.get("/{source_id}", response_model=SourceResponse)
-async def get_source(source_id: str):
+async def get_source(source_id: UUID):
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
