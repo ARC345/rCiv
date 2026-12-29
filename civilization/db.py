@@ -3,6 +3,8 @@ from civilization.config import CIV_POSTGRES_DSN
 
 _pool: psycopg_pool.AsyncConnectionPool | None = None
 
+_SCHEMA_LOCK = 0x72436978
+
 CREATE_AGENTS = """
 CREATE TABLE IF NOT EXISTS agents (
     id                 UUID PRIMARY KEY,
@@ -42,7 +44,7 @@ async def init_civ_schema():
     """Idempotent schema creation. Never drops."""
     pool = await get_pool()
     async with pool.connection() as conn:
-        await conn.set_autocommit(True)
+        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
         await conn.execute(CREATE_AGENTS)
         await conn.execute(CREATE_LIFECYCLE)
         await conn.execute(

@@ -1,14 +1,14 @@
 import logging
-import os
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from litellm import acompletion
 from pydantic import BaseModel, Field
 
+from backend.agents.base import export_llm_keys
 from backend.auth import require_role
 from backend.config import settings
-from backend.constants import QUERY_DEFAULT_LIMIT
+from backend.constants import LLM_RETRIES, LLM_TIMEOUT_SECONDS, QUERY_DEFAULT_LIMIT
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 from backend.resolve import (
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/query", tags=["query"], dependencies=[Depends(require_role("viewer"))]
 )
-os.environ.setdefault("GROQ_API_KEY", settings.groq_api_key)
+export_llm_keys()
 
 
 class QueryRequest(BaseModel):
@@ -68,6 +68,8 @@ async def query_claims(request: QueryRequest):
     try:
         resp = await acompletion(
             model=settings.llm_model,
+            timeout=LLM_TIMEOUT_SECONDS,
+            num_retries=LLM_RETRIES,
             messages=[
                 {
                     "role": "system",

@@ -1,8 +1,14 @@
+from uuid import uuid4
+
 import pytest
 
 from backend.db.postgres import get_pool
 from backend.db.graphiti_client import get_graphiti
-from backend.db.claims_graph import add_claim_node, add_stance_edge
+from backend.db.claims_graph import (
+    add_claim_node,
+    add_stance_edge,
+    count_stance_edges,
+)
 from backend.errors import ResolveInfraError
 from backend.scoring.confidence import recompute_claim_confidence
 
@@ -52,7 +58,7 @@ async def test_recompute_writes_score_and_tags():
     if not await _stack_up(pool, graphiti):
         pytest.skip("stack not up")
 
-    node = await add_claim_node(graphiti, "recompute target", "empirical", "rc-x", 0.4)
+    node = await add_claim_node(graphiti, "recompute target", "empirical", uuid4(), 0.4)
     async with pool.connection() as conn:
         cid = await _insert_claim(conn, "recompute target", "empirical", node)
         await _add_source(conn, cid, f"http://arxiv/{cid}", "arxiv")
@@ -77,7 +83,7 @@ async def test_recompute_reflects_stance_edges():
     if not await _stack_up(pool, graphiti):
         pytest.skip("stack not up")
 
-    x = await add_claim_node(graphiti, "rc edge target", "empirical", "rc-edge-x", 0.4)
+    x = await add_claim_node(graphiti, "rc edge target", "empirical", uuid4(), 0.4)
     async with pool.connection() as conn:
         cid = await _insert_claim(conn, "rc edge target", "empirical", x)
         await _add_source(conn, cid, f"http://arxiv/edge/{cid}", "arxiv")
@@ -85,13 +91,13 @@ async def test_recompute_reflects_stance_edges():
     base = await recompute_claim_confidence(cid, pool, graphiti)
 
     # a supporting peer raises the score
-    p = await add_claim_node(graphiti, "rc support peer", "empirical", "rc-edge-p", 0.4)
+    p = await add_claim_node(graphiti, "rc support peer", "empirical", uuid4(), 0.4)
     assert await add_stance_edge(graphiti, p, x, "supports", fact="p supports x")
     higher = await recompute_claim_confidence(cid, pool, graphiti)
     assert higher > base
 
     # a contradicting peer lowers it and adds the conflicting tag
-    q = await add_claim_node(graphiti, "rc contra peer", "empirical", "rc-edge-q", 0.4)
+    q = await add_claim_node(graphiti, "rc contra peer", "empirical", uuid4(), 0.4)
     assert await add_stance_edge(graphiti, q, x, "contradicts", fact="q contradicts x")
     lower = await recompute_claim_confidence(cid, pool, graphiti)
     assert lower < higher
@@ -110,9 +116,9 @@ async def test_outbound_contradiction_keeps_conflicting_and_lowers_score():
     if not await _stack_up(pool, graphiti):
         pytest.skip("stack not up")
 
-    y = await add_claim_node(graphiti, "outbound contra Y", "empirical", "oc-y", 0.4)
+    y = await add_claim_node(graphiti, "outbound contra Y", "empirical", uuid4(), 0.4)
     target = await add_claim_node(
-        graphiti, "outbound contra X", "empirical", "oc-x", 0.4
+        graphiti, "outbound contra X", "empirical", uuid4(), 0.4
     )
     async with pool.connection() as conn:
         yid = await _insert_claim(conn, "outbound contra Y", "empirical", y)
@@ -142,7 +148,7 @@ async def test_graph_failure_raises_and_leaves_row_unchanged():
     if not await _stack_up(pool, graphiti):
         pytest.skip("stack not up")
 
-    x = await add_claim_node(graphiti, "rc fail target", "empirical", "rc-fail-x", 0.4)
+    x = await add_claim_node(graphiti, "rc fail target", "empirical", uuid4(), 0.4)
     async with pool.connection() as conn:
         cid = await _insert_claim(conn, "rc fail target", "empirical", x)
         await _add_source(conn, cid, f"http://arxiv/fail/{cid}", "arxiv")
@@ -174,3 +180,16 @@ async def test_graph_failure_raises_and_leaves_row_unchanged():
         ).fetchone()
     assert after[0] == before[0]
     assert after[1] == before[1]
+
+
+async def test_repeated_edge_write_is_idempotent():
+    """A retry or a challenge must not add evidence a second time."""
+    pool = await get_pool()
+    graphiti = await get_graphiti()
+    if not await _stack_up(pool, graphiti):
+        pytest.skip("stack not up")
+    a = await add_claim_node(graphiti, "idem a", "empirical", uuid4(), 0.4)
+    b = await add_claim_node(graphiti, "idem b", "empirical", uuid4(), 0.4)
+    for _ in range(3):
+        assert await add_stance_edge(graphiti, a, b, "supports")
+    assert await count_stance_edges(graphiti, b) == (1, 0)

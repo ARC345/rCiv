@@ -139,7 +139,10 @@ async def run_resolve(claim_id: str) -> None:
         if equiv:
             into_id, _, _, cand_text, cand_type = equiv
             confirmed = False
-            if cand_type == claim_type:
+            if node_uuid:
+                # A retry after the node was written: too late to merge.
+                pass
+            elif cand_type == claim_type:
                 confirmed = await MergeConfirmAgent().run(
                     claim_a=text,
                     claim_b=cand_text,
@@ -191,16 +194,18 @@ async def run_resolve(claim_id: str) -> None:
         if node_uuid:
             async with pool.connection() as conn:
                 await conn.execute(
-                    "UPDATE claims SET graphiti_node_uuid=%s, status='resolved', updated_at=NOW() WHERE id=%s",
+                    "UPDATE claims SET graphiti_node_uuid=%s, updated_at=NOW() WHERE id=%s",
                     (node_uuid, claim_id),
                 )
                 await conn.commit()
-            await _emit(
-                "claim.resolved",
-                {"claim_id": claim_id, "graphiti_node_uuid": node_uuid},
-            )
         else:
             raise ResolveInfraError(f"node creation failed for {claim_id}")
+
+    async def write_edge(target_uuid: str, stance: str, fact: str) -> None:
+        if not await add_stance_edge(
+            graphiti, node_uuid, target_uuid, stance, fact=fact
+        ):
+            raise ResolveInfraError(f"{stance} edge write failed for {claim_id}")
 
     # explicit SUPERSEDES edge for amendments
     if supersedes_id:
@@ -212,12 +217,10 @@ async def run_resolve(claim_id: str) -> None:
                 )
             ).fetchone()
         if old and old[0]:
-            await add_stance_edge(
-                graphiti,
-                node_uuid,
+            await write_edge(
                 str(old[0]),
                 "supersedes",
-                fact=f'"{text}" supersedes "{old[1]}"',
+                f'"{text}" supersedes "{old[1]}"',
             )
             await _emit(
                 "claim.superseded",
@@ -227,20 +230,16 @@ async def run_resolve(claim_id: str) -> None:
     # inferred SUPPORTS / CONTRADICTS edges
     for cand_claim_id, cand_uuid, stance, cand_text, _cand_type in verdicts:
         if stance == "supports":
-            await add_stance_edge(
-                graphiti,
-                node_uuid,
+            await write_edge(
                 cand_uuid,
                 "supports",
-                fact=f'"{text}" supports "{cand_text}"',
+                f'"{text}" supports "{cand_text}"',
             )
         elif stance == "contradicts":
-            await add_stance_edge(
-                graphiti,
-                node_uuid,
+            await write_edge(
                 cand_uuid,
                 "contradicts",
-                fact=f'"{text}" contradicts "{cand_text}"',
+                f'"{text}" contradicts "{cand_text}"',
             )
             await _tag_conflicting(pool, claim_id, cand_uuid)
             await _emit(
@@ -258,6 +257,18 @@ async def run_resolve(claim_id: str) -> None:
         ):
             await recompute_claim_confidence(cand_claim_id, pool, graphiti)
             recomputed_peers.add(cand_claim_id)
+
+    # Last step: a claim is visible to queries only when its graph data is complete.
+    if is_first:
+        async with pool.connection() as conn:
+            await conn.execute(
+                "UPDATE claims SET status='resolved', updated_at=NOW() WHERE id=%s",
+                (claim_id,),
+            )
+        await _emit(
+            "claim.resolved",
+            {"claim_id": claim_id, "graphiti_node_uuid": node_uuid},
+        )
 
 
 async def _merge(pool, from_id: str, into_id: str, model: str) -> None:

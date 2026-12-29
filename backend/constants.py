@@ -26,3 +26,14 @@ CLAIMS_DEFAULT_LIMIT = 20
 
 # Webhooks
 WEBHOOK_TIMEOUT = 5.0
+
+# Background jobs
+JOB_TIMEOUT_SECONDS = 600  # one attempt
+JOB_LEASE_SECONDS = 120  # without a heartbeat for this time, the job is interrupted
+JOB_HEARTBEAT_SECONDS = 30
+JOB_MAX_ATTEMPTS = 6
+JOB_RETRY_BASE_SECONDS = 30  # doubles after each attempt: 30 s to 8 min
+
+# LLM calls
+LLM_TIMEOUT_SECONDS = 60
+LLM_RETRIES = 2

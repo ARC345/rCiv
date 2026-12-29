@@ -79,3 +79,17 @@ async def test_papers_table_absent(db_available):
             "SELECT table_name FROM information_schema.tables WHERE table_name = 'papers'"
         )
         assert await result.fetchone() is None
+
+
+async def test_schema_setup_leaves_pool_connections_transactional(db_available):
+    """A pooled connection left in autocommit mode breaks every later transaction."""
+    from backend.db.init import init_postgres
+
+    pool = await get_pool()
+    await init_postgres()
+    conns = [await pool.getconn() for _ in range(pool.max_size)]
+    try:
+        assert not any(c.autocommit for c in conns)
+    finally:
+        for c in conns:
+            await pool.putconn(c)

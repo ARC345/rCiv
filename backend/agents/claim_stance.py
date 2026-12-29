@@ -1,5 +1,5 @@
 import logging
-from backend.agents.base import BaseAgent
+from backend.agents.base import BaseAgent, LLMUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,9 @@ Respond with valid JSON only, no prose, no markdown:
 
 class ClaimStanceAgent(BaseAgent):
     async def run(self, **kwargs) -> str:
-        """Return one of equivalent|supports|contradicts|unrelated. Defaults to 'unrelated' on any failure.
+        """Return one of equivalent|supports|contradicts|unrelated. An unusable answer gives 'unrelated'.
+        An LLM outage raises LLMUnavailableError, so that the job runs again: a silent
+        'unrelated' would disable dedup.
 
         Optional source_a/source_b (paper title — url) are included as judging context."""
         claim_a = kwargs.get("claim_a", "")
@@ -46,6 +48,8 @@ class ClaimStanceAgent(BaseAgent):
                 logger.warning("Invalid stance %r — defaulting to unrelated", stance)
                 return "unrelated"
             return stance
+        except LLMUnavailableError:
+            raise
         except Exception as e:
             logger.error("ClaimStanceAgent failed: %s", e)
             return "unrelated"
