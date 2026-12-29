@@ -38,6 +38,7 @@ PROTECTED = [
 ROLES = ["viewer", "contributor", "admin", "owner"]
 PUBLIC_PATHS = {
     "/health",
+    "/ready",
     "/dashboard",
     "/docs",
     "/docs/oauth2-redirect",

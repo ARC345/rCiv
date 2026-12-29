@@ -1,7 +1,14 @@
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    # "production" refuses to start with unsafe or incomplete settings.
+    environment: Literal["development", "production"] = "development"
+
     # Infrastructure
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -43,7 +50,33 @@ class Settings(BaseSettings):
     # External APIs
     semantic_scholar_api_key: str = ""
 
-    model_config = {"env_file": ".env", "extra": "ignore"}
+    @model_validator(mode="after")
+    def _check_production(self):
+        if self.environment != "production":
+            return self
+        problems = []
+        if urlsplit(self.postgres_dsn).password in (None, "", "password"):
+            problems.append("POSTGRES_DSN needs a password that is not the default")
+        if self.neo4j_password in ("", "password"):
+            problems.append("NEO4J_PASSWORD must not be the default")
+        if self.webhook_allow_private:
+            problems.append("WEBHOOK_ALLOW_PRIVATE must be false")
+        if not self.gemini_api_key:
+            # Without it, a stub embedder makes all claims look the same.
+            problems.append("GEMINI_API_KEY is required for the embeddings")
+        for name in ("llm_model", "merge_confirm_model"):
+            provider = getattr(self, name).split("/")[0]
+            if getattr(self, f"{provider}_api_key", None) == "":
+                problems.append(f"{name.upper()} needs {provider.upper()}_API_KEY")
+        if problems:
+            raise ValueError("unsafe production settings: " + "; ".join(problems))
+        return self
+
+    model_config = {
+        "env_file": ".env",
+        "extra": "ignore",
+        "hide_input_in_errors": True,  # keep secrets out of the logs
+    }
 
 
 settings = Settings()
