@@ -5,9 +5,23 @@ import logging
 
 from litellm import acompletion
 
-from ingest.config import LLM_MODEL
+from ingest.config import LLM_MODEL, OMNIROUTE_API_KEY, OMNIROUTE_URL
 
 logger = logging.getLogger(__name__)
+
+
+def _llm_target(model: str) -> dict:
+    """Send "omniroute/<model>" to the gateway. The platform has the same rule; this
+    tool must not import backend.*."""
+    prefix, _, name = model.partition("/")
+    if prefix != "omniroute":
+        return {"model": model}
+    return {
+        "model": f"openai/{name}",
+        "api_base": OMNIROUTE_URL.rstrip("/") + "/v1",
+        "api_key": OMNIROUTE_API_KEY,
+    }
+
 
 VALID_CLAIM_TYPES = {"empirical", "methodological", "conceptual", "boundary"}
 
@@ -73,7 +87,7 @@ async def extract_claims(
     for attempt in (1, 2):
         try:
             response = await acompletion(
-                model=model,
+                **_llm_target(model),
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt},
