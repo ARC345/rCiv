@@ -1,13 +1,23 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
-from backend.constants import CLAIMS_DEFAULT_LIMIT
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query
+from psycopg.errors import ForeignKeyViolation
+from pydantic import BaseModel, Field
+from backend.auth import Principal, require_role
+from backend.constants import (
+    CLAIM_MAX_LENGTH,
+    CLAIMS_DEFAULT_LIMIT,
+    TITLE_MAX_LENGTH,
+    URL_MAX_LENGTH,
+)
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/claims", tags=["claims"])
+router = APIRouter(
+    prefix="/claims", tags=["claims"], dependencies=[Depends(require_role("viewer"))]
+)
 
 _VALID_TYPES = {"empirical", "methodological", "conceptual", "boundary"}
 _VALID_SOURCE_TYPES = {"arxiv", "doi", "url", "agent"}
@@ -23,13 +33,13 @@ _CLAIM_SELECT = """
 
 
 class ClaimSubmission(BaseModel):
-    text: str
-    source_url: str
+    text: str = Field(min_length=1, max_length=CLAIM_MAX_LENGTH)
+    source_url: str = Field(min_length=1, max_length=URL_MAX_LENGTH)
     source_type: str = "url"
-    source_title: Optional[str] = None
+    source_title: Optional[str] = Field(default=None, max_length=TITLE_MAX_LENGTH)
     claim_type: str
     constitutional: bool = False
-    supersedes_id: Optional[str] = None
+    supersedes_id: Optional[UUID] = None
 
 
 class ClaimResponse(BaseModel):
@@ -75,8 +85,16 @@ async def _get_or_create_source(conn, url, source_type, title) -> str:
 
 
 @router.post("", status_code=201, response_model=ClaimResponse)
-async def submit_claim(claim: ClaimSubmission):
-    # TODO: auth — contributor role required; admin required when constitutional (M3)
+async def submit_claim(
+    claim: ClaimSubmission,
+    principal: Principal = Depends(require_role("contributor")),
+):
+    if (claim.constitutional or claim.supersedes_id) and not principal.has_role(
+        "admin"
+    ):
+        raise HTTPException(
+            403, "Constitutional claims and amendments require the admin role"
+        )
     if claim.claim_type not in _VALID_TYPES:
         raise HTTPException(422, f"claim_type must be one of {sorted(_VALID_TYPES)}")
     if claim.source_type not in _VALID_SOURCE_TYPES:
@@ -117,8 +135,8 @@ async def submit_claim(claim: ClaimSubmission):
 
             result = await conn.execute(_CLAIM_SELECT + " WHERE c.id = %s", (claim_id,))
             row = await result.fetchone()
-    except HTTPException:
-        raise
+    except ForeignKeyViolation:
+        raise HTTPException(422, "supersedes_id does not name an existing claim")
     except Exception as e:
         logger.error("submit_claim failed: %s", e)
         raise HTTPException(500, "Failed to store claim")
@@ -165,7 +183,7 @@ class MergedTombstone(BaseModel):
 async def list_claims(
     claim_type: Optional[str] = Query(None),
     tag: Optional[str] = Query(None),
-    source_id: Optional[str] = Query(None),
+    source_id: Optional[UUID] = Query(None),
     source_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
@@ -225,7 +243,7 @@ async def list_claims(
 
 
 @router.get("/{claim_id}")
-async def get_claim(claim_id: str):
+async def get_claim(claim_id: UUID):
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
@@ -285,9 +303,12 @@ class ChallengeResponse(BaseModel):
     requested_id: str  # the id the caller passed
 
 
-@router.post("/{claim_id}/challenge", response_model=ChallengeResponse)
-async def challenge_claim(claim_id: str):
-    # TODO: auth — contributor role required
+@router.post(
+    "/{claim_id}/challenge",
+    response_model=ChallengeResponse,
+    dependencies=[Depends(require_role("contributor"))],
+)
+async def challenge_claim(claim_id: UUID):
     try:
         pool = await get_pool()
         async with pool.connection() as conn:
@@ -337,12 +358,12 @@ async def challenge_claim(claim_id: str):
             "claim.challenged",
             {
                 "claim_id": str(target),
-                "requested_id": claim_id,
+                "requested_id": str(claim_id),
                 "job_id": str(job[0]),
             },
         )
     except Exception:
         pass
     return ChallengeResponse(
-        job_id=str(job[0]), claim_id=str(target), requested_id=claim_id
+        job_id=str(job[0]), claim_id=str(target), requested_id=str(claim_id)
     )

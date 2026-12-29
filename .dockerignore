@@ -1,0 +1,10 @@
+*
+!pixi.toml
+!pixi.lock
+!backend
+!civilization
+!ingest
+!scripts
+**/tests
+**/__pycache__
+**/.env*
