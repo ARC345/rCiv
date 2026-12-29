@@ -8,6 +8,8 @@ certificate and is the only service with public ports.
 - A Linux server with 4 GB of memory or more, Docker Engine and the Compose plugin.
 - A DNS record that points to the server. Open ports 80 and 443.
 - A Gemini API key for the embeddings, and a key for each other LLM provider in use.
+  A model name `omniroute/<model>` uses the OmniRoute gateway: set `OMNIROUTE_URL` and
+  `OMNIROUTE_API_KEY`. Use different models for `LLM_MODEL` and `MERGE_CONFIRM_MODEL`.
   Use a paid tier: one claim can cause about 10 LLM calls.
 
 ## Install

@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     deepseek_api_key: str = ""
 
+    # OmniRoute gateway: serves each model named "omniroute/<model>"
+    omniroute_url: str = ""
+    omniroute_api_key: str = ""
+
     # Agent LLM (via LiteLLM — used by BaseAgent and RAG query synthesis)
     llm_model: str = "gemini/gemini-2.5-flash"
 
@@ -68,6 +72,10 @@ class Settings(BaseSettings):
             provider = getattr(self, name).split("/")[0]
             if getattr(self, f"{provider}_api_key", None) == "":
                 problems.append(f"{name.upper()} needs {provider.upper()}_API_KEY")
+            if provider == "omniroute" and not self.omniroute_url.startswith(
+                "https://"
+            ):
+                problems.append(f"{name.upper()} needs an https OMNIROUTE_URL")
         if problems:
             raise ValueError("unsafe production settings: " + "; ".join(problems))
         return self

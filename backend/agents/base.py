@@ -18,6 +18,19 @@ def export_llm_keys() -> None:
             os.environ.setdefault(name.upper(), value)
 
 
+def llm_target(model: str) -> dict:
+    """LiteLLM arguments that select the model. The OmniRoute gateway has an
+    OpenAI-compatible API; LiteLLM knows all other providers itself."""
+    prefix, _, name = model.partition("/")
+    if prefix != "omniroute":
+        return {"model": model}
+    return {
+        "model": f"openai/{name}",
+        "api_base": settings.omniroute_url.rstrip("/") + "/v1",
+        "api_key": settings.omniroute_api_key,
+    }
+
+
 class AgentError(Exception):
     pass
 
@@ -34,7 +47,7 @@ class BaseAgent(ABC):
     async def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
         try:
             response = await acompletion(
-                model=self.model,
+                **llm_target(self.model),
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},

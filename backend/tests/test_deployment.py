@@ -22,7 +22,8 @@ GOOD = {
 
 
 def _settings(**changes):
-    return Settings(_env_file=None, **{**GOOD, **changes})
+    defaults = {"omniroute_url": "", "omniroute_api_key": ""}
+    return Settings(_env_file=None, **{**GOOD, **defaults, **changes})
 
 
 def test_complete_production_settings_are_accepted():
@@ -36,6 +37,15 @@ def test_complete_production_settings_are_accepted():
         ({"neo4j_password": "password"}, "NEO4J_PASSWORD"),
         ({"gemini_api_key": ""}, "GEMINI_API_KEY"),
         ({"deepseek_api_key": ""}, "DEEPSEEK_API_KEY"),
+        ({"merge_confirm_model": "omniroute/x"}, "OMNIROUTE_API_KEY"),
+        (
+            {
+                "merge_confirm_model": "omniroute/x",
+                "omniroute_api_key": "k",
+                "omniroute_url": "http://gateway",
+            },
+            "https OMNIROUTE_URL",
+        ),
         ({"webhook_allow_private": True}, "WEBHOOK_ALLOW_PRIVATE"),
     ],
 )
