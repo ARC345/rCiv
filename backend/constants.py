@@ -4,6 +4,19 @@ SCORE_MAX = 1.0
 VERIFIED_THRESHOLD = 0.85
 DISPUTED_THRESHOLD = 0.30
 
+# Confidence model (Bayesian Beta — see scoring/confidence.py)
+CONF_PRIOR_STRENGTH = 4.0  # κ: weight of the type prior vs. evidence
+CONF_W_AUTHORITY = {  # source_type -> evidence weight
+    "arxiv": 1.0,
+    "doi": 1.0,
+    "url": 0.6,
+    "agent": 0.4,
+}
+CONF_W_AUTHORITY_DEFAULT = 0.4  # unknown/future source_type -> lowest tier
+CONF_W_SUPPORT = 0.5  # one supporting claim
+CONF_W_CONTRADICT = 0.5  # one contradicting claim
+CONF_W_REVIEW = 3.0  # one reviewer verdict
+
 # Stance similarity
 STANCE_SIMILARITY_THRESHOLD = 0.75
 

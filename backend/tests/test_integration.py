@@ -1,10 +1,22 @@
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 from httpx import AsyncClient, ASGITransport
+import pytest
 from backend.main import app
 from backend.db.postgres import get_pool
 
 BASE = {"source_type": "arxiv", "claim_type": "empirical"}
+
+
+@pytest.fixture(autouse=True)
+def _stub_recompute_confidence():
+    # These tests mock the graph (fake graphiti has no .driver). Confidence recompute
+    # reads the real graph and is covered by test_confidence_recompute.py; stub it so
+    # resolve's edge/merge/tag logic is tested in isolation.
+    with patch(
+        "backend.resolve.recompute_claim_confidence", new=AsyncMock(return_value=0.0)
+    ):
+        yield
 
 
 def _client():
@@ -12,7 +24,11 @@ def _client():
 
 
 def _node(claim_id, uuid, name):
-    return SimpleNamespace(attributes={"claim_id": claim_id}, uuid=uuid, name=name)
+    return SimpleNamespace(
+        attributes={"claim_id": claim_id, "claim_type": BASE["claim_type"]},
+        uuid=uuid,
+        name=name,
+    )
 
 
 def _fake_graphiti(nodes):
@@ -109,6 +125,10 @@ async def test_equivalent_second_submission_merges(db_available):
             patch(
                 "backend.resolve.ClaimStanceAgent.run",
                 new=AsyncMock(return_value="equivalent"),
+            ),
+            patch(
+                "backend.resolve.MergeConfirmAgent.run",
+                new=AsyncMock(return_value=True),
             ),
         ):
             await run_resolve(b_id)

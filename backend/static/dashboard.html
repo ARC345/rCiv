@@ -97,6 +97,9 @@
   #spark { width: 100%; height: 72px; display: block; background: var(--panel); border: 1px solid var(--line); }
   .sparkmeta { display: flex; justify-content: space-between; font-size: 0.68rem; color: var(--dim); margin-top: 0.35rem; }
 
+  #auth { margin: 1rem 0; font-size: 0.74rem; color: var(--dim); }
+  #auth input, #auth button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); padding: 0.3rem 0.6rem; }
+
   footer { margin-top: 2.2rem; font-size: 0.66rem; color: var(--dim); letter-spacing: 0.1em; }
 </style>
 </head>
@@ -106,6 +109,12 @@
   <span class="sub">verified knowledge commons — live</span>
   <span id="beat"><span id="dot"></span><span id="beat-text">connecting…</span></span>
 </header>
+
+<form id="auth" hidden>
+  <label for="key">API key</label>
+  <input id="key" type="password" autocomplete="off" required>
+  <button>connect</button>
+</form>
 
 <div class="grid" id="cards">
   <div class="cell"><div class="label">canonical claims</div><div class="num glow" id="c-total">—</div><div class="note" id="c-note"></div></div>
@@ -182,7 +191,15 @@ function drainRate() {
 async function tick() {
   let d;
   try {
-    d = await (await fetch("/stats")).json();
+    const r = await fetch("/stats", { headers: { Authorization: "Bearer " + (sessionStorage.getItem("key") || "") } });
+    $("auth").hidden = r.status !== 401;
+    if (r.status === 401) {
+      $("dot").classList.add("down");
+      $("beat-text").textContent = "api key required";
+      return;
+    }
+    if (!r.ok) throw new Error(r.status);
+    d = await r.json();
     $("dot").classList.remove("down");
     $("beat-text").textContent = "live · " + new Date().toLocaleTimeString();
   } catch {
@@ -223,6 +240,12 @@ async function tick() {
   bars($("bars-type"),   d.claims.by_type,   () => "");
   sparkline();
 }
+
+$("auth").addEventListener("submit", (e) => {
+  e.preventDefault();
+  sessionStorage.setItem("key", $("key").value.trim());
+  tick();
+});
 
 tick();
 setInterval(tick, 3000);

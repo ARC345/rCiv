@@ -1,10 +1,13 @@
 import logging
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from backend.auth import require_role
 from backend.db.postgres import get_pool
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/sources", tags=["sources"])
+router = APIRouter(
+    prefix="/sources", tags=["sources"], dependencies=[Depends(require_role("viewer"))]
+)
 
 
 class SourceResponse(BaseModel):

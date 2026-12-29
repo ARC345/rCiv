@@ -2,10 +2,11 @@ import logging
 import os
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from litellm import acompletion
 from pydantic import BaseModel, Field
 
+from backend.auth import require_role
 from backend.config import settings
 from backend.constants import QUERY_DEFAULT_LIMIT
 from backend.db.graphiti_client import get_graphiti
@@ -16,7 +17,9 @@ from backend.resolve import (
 from backend.scoring.ranking import rank_claim
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/query", tags=["query"])
+router = APIRouter(
+    prefix="/query", tags=["query"], dependencies=[Depends(require_role("viewer"))]
+)
 os.environ.setdefault("GROQ_API_KEY", settings.groq_api_key)
 
 

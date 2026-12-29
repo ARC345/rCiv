@@ -18,14 +18,10 @@ from backend.constants import STANCE_SIMILARITY_THRESHOLD
 from backend.db.claims_graph import add_claim_node, add_stance_edge
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
+from backend.errors import ResolveInfraError
+from backend.scoring.confidence import recompute_claim_confidence
 
 logger = logging.getLogger(__name__)
-
-
-class ResolveInfraError(Exception):
-    """Infrastructure failure (graph/embedder down) — the claim is untouched and
-    the job must be marked failed, NOT completed. Silent completion hid 2,675
-    unresolved claims when the embedding quota ran out (2026-06-10)."""
 
 
 def _node_search_config(top_k: int):
@@ -251,6 +247,17 @@ async def run_resolve(claim_id: str) -> None:
                 "claim.conflict_detected",
                 {"claim_id": claim_id, "conflicting_node_uuid": cand_uuid},
             )
+
+    # derive confidence + tags now that all edges for this claim are written
+    await recompute_claim_confidence(claim_id, pool, graphiti)
+    recomputed_peers: set[str] = set()
+    for cand_claim_id, _cand_uuid, stance, _cand_text, _cand_type in verdicts:
+        if (
+            stance in ("supports", "contradicts")
+            and cand_claim_id not in recomputed_peers
+        ):
+            await recompute_claim_confidence(cand_claim_id, pool, graphiti)
+            recomputed_peers.add(cand_claim_id)
 
 
 async def _merge(pool, from_id: str, into_id: str, model: str) -> None:
