@@ -88,3 +88,30 @@ async def add_stance_edge(
             e,
         )
         return False
+
+
+async def count_stance_edges(graphiti, node_uuid: str) -> tuple[int, int]:
+    """Return (supporting, contradicting) confidence-evidence counts for a claim node.
+
+    Support is DIRECTIONAL — only inbound SUPPORTS count (a claim is corroborated by
+    claims that point at it). Contradiction is SYMMETRIC — a claim is party to a conflict
+    regardless of edge direction, so CONTRADICTS edges are counted in both directions.
+    This keeps recompute's `conflicting` tag consistent with resolve._tag_conflicting,
+    which flags both claims in a contradicting pair. SUPERSEDES / CITES are excluded.
+    """
+    query = """
+    MATCH (x:Entity {uuid: $uuid})
+    OPTIONAL MATCH (c:Entity)-[s:RELATES_TO]->(x) WHERE s.name = 'SUPPORTS'
+    WITH x, count(s) AS supporting
+    OPTIONAL MATCH (x)-[k:RELATES_TO]-(:Entity) WHERE k.name = 'CONTRADICTS'
+    RETURN supporting, count(k) AS contradicting
+    """
+    result = await graphiti.driver.execute_query(query, uuid=node_uuid)
+    try:
+        records = result.records
+    except AttributeError:
+        records, _, _ = result
+    if not records:
+        return 0, 0
+    rec = records[0]
+    return rec["supporting"], rec["contradicting"]

@@ -6,6 +6,17 @@ import pytest
 from backend.db.postgres import get_pool
 
 
+@pytest.fixture(autouse=True)
+def _stub_recompute_confidence():
+    # These tests mock the graph (fake graphiti has no .driver). Confidence recompute
+    # reads the real graph and is covered by test_confidence_recompute.py; stub it so
+    # resolve's edge/merge/tag logic is tested in isolation.
+    with patch(
+        "backend.resolve.recompute_claim_confidence", new=AsyncMock(return_value=0.0)
+    ):
+        yield
+
+
 async def _mk_source(conn, url):
     r = await conn.execute(
         "INSERT INTO sources (url, source_type) VALUES (%s,'url') "
