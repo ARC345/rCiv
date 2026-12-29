@@ -1,5 +1,7 @@
 from backend.db.postgres import get_pool
 
+_SCHEMA_LOCK = 0x72436977
+
 _TABLES_FK_SAFE_DROP_ORDER = [
     "jobs",
     "claim_merges",
@@ -11,10 +13,11 @@ _TABLES_FK_SAFE_DROP_ORDER = [
 
 
 async def init_postgres():
-    """Idempotent schema creation. Never drops — safe to run on every startup."""
+    """Idempotent schema creation in one transaction. Never drops — safe to run on every
+    startup. The lock serializes processes that start at the same time."""
     pool = await get_pool()
     async with pool.connection() as conn:
-        await conn.set_autocommit(True)
+        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
 
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS sources (
@@ -93,6 +96,16 @@ async def init_postgres():
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS jobs_claim_id_idx ON jobs (claim_id)"
         )
+        await conn.execute("""
+            ALTER TABLE jobs
+                ADD COLUMN IF NOT EXISTS attempts   INT NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS last_error TEXT,
+                ADD COLUMN IF NOT EXISTS run_after  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS jobs_active_idx ON jobs (status, created_at) "
+            "WHERE status IN ('pending','running')"
+        )
 
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS api_keys (
@@ -111,6 +124,5 @@ async def reset_postgres():
     """Destructive hard-cut. Drops legacy + claim tables in FK-safe order. NOT run on boot."""
     pool = await get_pool()
     async with pool.connection() as conn:
-        await conn.set_autocommit(True)
         for table in _TABLES_FK_SAFE_DROP_ORDER:
             await conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")

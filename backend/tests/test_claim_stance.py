@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, patch
+from backend.agents.base import LLMUnavailableError
 from backend.agents.claim_stance import ClaimStanceAgent
 
 
@@ -57,3 +58,12 @@ async def test_no_source_context_omitted(agent):
         await agent.run(claim_a="A", claim_b="B")
     user_prompt = mock.await_args.args[1]
     assert "Source" not in user_prompt
+
+
+async def test_llm_outage_raises(agent):
+    """An outage must cause a retry, not a silent 'unrelated'."""
+    with patch(
+        "backend.agents.base.acompletion", new=AsyncMock(side_effect=OSError("down"))
+    ):
+        with pytest.raises(LLMUnavailableError):
+            await agent.run(claim_a="A", claim_b="B")

@@ -1,13 +1,16 @@
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from backend.auth import Principal, require_role
 from backend.constants import CLAIMS_DEFAULT_LIMIT
 from backend.db.postgres import get_pool
 from backend.scoring.confidence import get_initial_confidence_for_claim
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/claims", tags=["claims"])
+router = APIRouter(
+    prefix="/claims", tags=["claims"], dependencies=[Depends(require_role("viewer"))]
+)
 
 _VALID_TYPES = {"empirical", "methodological", "conceptual", "boundary"}
 _VALID_SOURCE_TYPES = {"arxiv", "doi", "url", "agent"}
@@ -75,8 +78,16 @@ async def _get_or_create_source(conn, url, source_type, title) -> str:
 
 
 @router.post("", status_code=201, response_model=ClaimResponse)
-async def submit_claim(claim: ClaimSubmission):
-    # TODO: auth — contributor role required; admin required when constitutional (M3)
+async def submit_claim(
+    claim: ClaimSubmission,
+    principal: Principal = Depends(require_role("contributor")),
+):
+    if (claim.constitutional or claim.supersedes_id) and not principal.has_role(
+        "admin"
+    ):
+        raise HTTPException(
+            403, "Constitutional claims and amendments require the admin role"
+        )
     if claim.claim_type not in _VALID_TYPES:
         raise HTTPException(422, f"claim_type must be one of {sorted(_VALID_TYPES)}")
     if claim.source_type not in _VALID_SOURCE_TYPES:
@@ -285,9 +296,12 @@ class ChallengeResponse(BaseModel):
     requested_id: str  # the id the caller passed
 
 
-@router.post("/{claim_id}/challenge", response_model=ChallengeResponse)
+@router.post(
+    "/{claim_id}/challenge",
+    response_model=ChallengeResponse,
+    dependencies=[Depends(require_role("contributor"))],
+)
 async def challenge_claim(claim_id: str):
-    # TODO: auth — contributor role required
     try:
         pool = await get_pool()
         async with pool.connection() as conn:

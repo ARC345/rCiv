@@ -4,9 +4,10 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
+from backend.auth import require_role
 from backend.db.graphiti_client import get_graphiti
 from backend.db.postgres import get_pool
 
@@ -44,7 +45,7 @@ async def _graph_stats() -> dict | None:
         return None
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[Depends(require_role("viewer"))])
 async def get_stats():
     try:
         pool = await get_pool()
