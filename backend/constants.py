@@ -26,6 +26,9 @@ CLAIMS_DEFAULT_LIMIT = 20
 
 # Webhooks
 WEBHOOK_TIMEOUT = 5.0
+WEBHOOK_ATTEMPTS = 4
+WEBHOOK_RETRY_BASE_SECONDS = 5  # doubles after each attempt
+WEBHOOK_MAX_PENDING = 1000  # open deliveries in one process
 
 # Background jobs
 JOB_TIMEOUT_SECONDS = 600  # one attempt

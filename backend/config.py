@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     resolve_job_delay: float = 2.0  # seconds between resolve jobs (rate-limit LLM)
     resolve_top_k: int = 10  # candidate nodes retrieved per resolve
 
+    # Webhooks: permit http and internal addresses. Local development only.
+    webhook_allow_private: bool = False
+
     # External APIs
     semantic_scholar_api_key: str = ""
 

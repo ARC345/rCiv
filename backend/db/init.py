@@ -107,6 +107,18 @@ async def init_postgres():
             "WHERE status IN ('pending','running')"
         )
 
+        # The secret is stored as plain text, because each delivery signs with it.
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                event_type TEXT NOT NULL,
+                url        TEXT NOT NULL,
+                secret     TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (event_type, url)
+            )
+        """)
+
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS api_keys (
                 id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),

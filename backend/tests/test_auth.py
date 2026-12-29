@@ -28,6 +28,8 @@ PROTECTED = [
     ("POST", "/claims", {}, "contributor"),
     ("POST", f"/claims/{MISSING}/challenge", None, "contributor"),
     ("POST", "/webhooks", {}, "admin"),
+    ("GET", "/webhooks", None, "admin"),
+    ("DELETE", f"/webhooks/{MISSING}", None, "admin"),
     ("POST", "/civilization/agents", {}, "admin"),
     ("GET", "/auth/keys", None, "owner"),
     ("POST", "/auth/keys", {}, "owner"),
